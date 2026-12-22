@@ -1,12 +1,13 @@
-"""Orchestrator: one full pass of the continuous discovery cycle.
+"""Orchestrator: one full pass of the customer-first discovery cycle.
 
-Hunter -> Validator -> Inventor -> Builder, with state persisted after every
-stage that can fail, so a crash does not lose fetched evidence.
+Hunter -> Validator -> Customer Finder -> Inventor -> Builder, with state
+persisted after every stage that can fail, so a crash does not lose fetched
+evidence or the customer pipeline.
 """
 import os
 from datetime import datetime, timezone
 
-from . import builder, dashboard, hunter, inventor, store, validator
+from . import builder, dashboard, hunter, inventor, prospects, store, validator
 from .themes import THEMES
 
 
@@ -14,17 +15,50 @@ def run_id_now():
     return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
 
 
+def state_path(base_dir):
+    return os.path.join(base_dir, "data", "state.json")
+
+
+def write_outputs(base_dir, state):
+    """Render dashboard.html and latest_report.md from the current state."""
+    out_dir = os.path.join(base_dir, "output")
+    os.makedirs(out_dir, exist_ok=True)
+    for name, text in (("latest_report.md", dashboard.render_report_md(state)),
+                       ("dashboard.html", dashboard.render_dashboard(state))):
+        tmp = os.path.join(out_dir, "." + name)
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, os.path.join(out_dir, name))
+
+
+def build_theme(base_dir, state, theme, sol=None, save=True, run_id=None):
+    """Build the package for one non-rejected theme with its prospects. Returns built info."""
+    op = state.get("opportunities", {}).get(theme["id"])
+    if op is None or not op.get("latest"):
+        raise ValueError("theme %s has not been scanned yet; run the cycle first" % theme["id"])
+    if op["latest"]["verdict"] == "rejected":
+        raise ValueError("theme %s is rejected (%d/100); pick a validated or promising theme" % (theme["id"], op["latest"]["score"]))
+    sol = sol or inventor.invent(theme, op["latest"])
+    recs = prospects.by_theme(state, theme["id"])
+    out_path, files = builder.build_package(theme, op, sol, os.path.join(base_dir, "build"), prospects=recs)
+    rel = os.path.relpath(out_path, base_dir)
+    info = {"built_at": store.now_iso(), "run": run_id, "dir": rel, "files": files}
+    state.setdefault("built", {})[theme["id"]] = info
+    if save:
+        store.save(state_path(base_dir), state)
+        write_outputs(base_dir, state)
+    return dict(info, name=sol["name"])
+
+
 def run_cycle(base_dir, themes=None, days=180, build=True, log=None, hunt_fn=None):
     """Run one cycle. Returns the run record (also stored in state['runs'])."""
     log = log or (lambda *a: None)
     themes = list(themes or THEMES)
-    data_dir = os.path.join(base_dir, "data")
-    out_dir = os.path.join(base_dir, "output")
     build_dir = os.path.join(base_dir, "build")
-    state_path = os.path.join(data_dir, "state.json")
-    os.makedirs(out_dir, exist_ok=True)
+    path = state_path(base_dir)
+    os.makedirs(os.path.join(base_dir, "output"), exist_ok=True)
 
-    state = store.load(state_path)
+    state = store.load(path)
     run_id = run_id_now()
     started = store.now_iso()
     log("run %s: %d themes, window %d days" % (run_id, len(themes), days))
@@ -35,9 +69,10 @@ def run_cycle(base_dir, themes=None, days=180, build=True, log=None, hunt_fn=Non
     for err in stats["errors"][:5]:
         log("  fetch error: %s %s (%s): %s" % (err["theme"], err["kind"], err["query"], err["error"]))
 
-    # 2. Validator + 3. Inventor for promising/validated themes
+    # 2. Validator, 2b. Customer Finder, 3. Inventor
     verdicts = {}
     new_signals = 0
+    prospects_new = 0
     solutions = {}
     for t in themes:
         prev = (state["opportunities"].get(t["id"]) or {}).get("evidence", [])
@@ -51,8 +86,11 @@ def run_cycle(base_dir, themes=None, days=180, build=True, log=None, hunt_fn=Non
             t["label"], val["verdict"], val["score"], val["counts"]["pain"], val["counts"]["change"], new_count))
         if val["verdict"] in ("validated", "promising"):
             solutions[t["id"]] = inventor.invent(t, val)
+            added, _ = prospects.sync(state, t, evidence, solutions[t["id"]], started)
+            prospects_new += added
+            log("      prospects: +%d new, %d total for this theme" % (added, sum(1 for p in state["prospects"].values() if p.get("theme_id") == t["id"])))
 
-    # 4. Builder: package for the single best non-rejected candidate
+    # 4. Builder: package for the single best non-rejected candidate, with its prospects' outreach
     built_rel = None
     run_ids = {t["id"] for t in themes}
     cands = [o for o in dashboard.ranked_opportunities(state)
@@ -61,7 +99,7 @@ def run_cycle(base_dir, themes=None, days=180, build=True, log=None, hunt_fn=Non
     if build and pick is not None:
         t = next(t for t in themes if t["id"] == pick["theme_id"])
         sol = solutions[t["id"]]
-        out_path, files = builder.build_package(t, pick, sol, build_dir)
+        out_path, files = builder.build_package(t, pick, sol, build_dir, prospects=prospects.by_theme(state, t["id"]))
         rel = os.path.relpath(out_path, base_dir)
         state["built"][t["id"]] = {"built_at": started, "run": run_id, "dir": rel, "files": files}
         built_rel = rel
@@ -75,14 +113,11 @@ def run_cycle(base_dir, themes=None, days=180, build=True, log=None, hunt_fn=Non
         "verdicts": {k: sum(1 for v in verdicts.values() if v == k) for k in sorted(set(verdicts.values()))},
         "theme_verdicts": verdicts,
         "new_signals": new_signals,
+        "prospects_new": prospects_new,
+        "prospects_total": len(state.get("prospects", {})),
         "built": built_rel,
     }
     store.record_run(state, run)
-    store.save(state_path, state)
-
-    # Human-facing outputs (rendered after state is safe on disk)
-    with open(os.path.join(out_dir, "latest_report.md"), "w", encoding="utf-8") as f:
-        f.write(dashboard.render_report_md(state))
-    with open(os.path.join(out_dir, "dashboard.html"), "w", encoding="utf-8") as f:
-        f.write(dashboard.render_dashboard(state))
+    store.save(path, state)
+    write_outputs(base_dir, state)
     return run

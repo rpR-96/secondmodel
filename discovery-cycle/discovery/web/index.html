@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>discovery-cycle console</title>
+<link rel="stylesheet" href="/console.css">
+</head>
+<body>
+<header>
+  <h1>discovery-cycle console</h1>
+  <p>Hunter &rarr; Validator &rarr; Customer Finder &rarr; Inventor &rarr; Builder. Prospects are named people from public posts; messages are drafted here, you send them, you log what happened.</p>
+</header>
+<main>
+  <div id="msg" class="msg" role="status" aria-live="polite"></div>
+
+  <section class="run">
+    <h2>Run the cycle</h2>
+    <div class="runrow">
+      <label>Theme
+        <select id="run-theme"><option value="all">All themes</option></select>
+      </label>
+      <label>Days
+        <input id="run-days" type="number" min="1" max="3650" value="180">
+      </label>
+      <label class="check"><input id="run-build" type="checkbox" checked> Build package for the top pick</label>
+      <button id="run-btn" type="button">Run cycle</button>
+    </div>
+    <p id="run-note" class="muted">Fetches live public sources (Hacker News, Google News RSS). A full run takes up to ~30 seconds.</p>
+  </section>
+
+  <section>
+    <h2>Pipeline</h2>
+    <div id="tiles" class="tiles"></div>
+    <p id="run-meta" class="muted"></p>
+  </section>
+
+  <section>
+    <h2>Next actions</h2>
+    <ol id="next" class="next"></ol>
+  </section>
+
+  <section>
+    <h2>Opportunities</h2>
+    <p class="muted">Scores count phrases in cited public posts. A validated score still needs a paying customer.</p>
+    <div id="ops" class="ops"></div>
+  </section>
+
+  <section>
+    <h2>Prospects</h2>
+    <div class="filters">
+      <label>Theme <select id="p-theme"><option value="all">All themes</option></select></label>
+      <label>Status <select id="p-status"><option value="all">All statuses</option></select></label>
+    </div>
+    <div id="prospects"></div>
+  </section>
+
+  <footer>
+    <p>Local-only console: binds to 127.0.0.1, no login. Nothing here sends a message or contacts anyone. Statuses are what you report; only set them after you actually did or heard something.</p>
+    <p>Files: <code>data/state.json</code>, <code>output/latest_report.md</code>, <code>output/dashboard.html</code>, <code>build/&lt;theme&gt;/</code>.</p>
+  </footer>
+</main>
+<script src="/console.js"></script>
+</body>
+</html>

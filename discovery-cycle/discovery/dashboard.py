@@ -3,7 +3,7 @@ import html
 import json
 import os
 
-from . import builder, inventor, validator
+from . import builder, inventor, prospects, validator
 
 VERDICT_RANK = {"validated": 3, "promising": 2, "rejected": 1}
 VERDICT_LABEL = {"validated": "VALIDATED", "promising": "PROMISING", "rejected": "REJECTED"}
@@ -59,6 +59,29 @@ def _comp_bars(comps):
     return '<div class="bars">%s</div>' % "".join(out)
 
 
+def _pipeline_html(state, limit=25):
+    """Customer pipeline: named prospects, intent, status and the drafted message."""
+    recs = prospects.list_prospects(state)[:limit]
+    if not recs:
+        return '<p class="muted">No prospects yet. Prospects are named people from public posts on validated or promising themes.</p>'
+    rows = []
+    for i, p in enumerate(recs, 1):
+        rows.append(
+            '<tr><td class="num">%d</td><td><strong>%s</strong><br><span class="crm-intent t-%s">%s %d/100</span>'
+            '<br><span class="muted">%s</span></td>'
+            '<td><a href="%s" rel="noopener noreferrer" target="_blank">%s</a><p class="ev-quote">%s</p>'
+            '<details><summary>draft</summary><pre>%s</pre></details></td>'
+            '<td><span class="crm-status s-%s">%s</span><br><span class="muted">since %s</span></td></tr>' % (
+                i, _esc(p.get("author")), _esc(p.get("tier")), _esc(p.get("tier")), p.get("intent", 0), _esc(p.get("label")),
+                _esc(p.get("url")), _esc((p.get("title") or "post")[:100]), _esc((p.get("quote") or "")[:220]),
+                _esc(p.get("draft") or ""), _esc(p.get("status")), _esc(p.get("status")),
+                _esc((p.get("updated_at") or "")[:10]),
+            )
+        )
+    return ('<table><thead><tr><th>#</th><th>Prospect</th><th>Post &amp; message</th><th>Status</th></tr></thead>'
+            '<tbody>%s</tbody></table>' % "".join(rows))
+
+
 CSS = """
 :root { --bg:#f6f7f9; --card:#fff; --ink:#15202b; --muted:#5b6b7f; --line:#dfe5ec; --ok:#0e7a55; --warn:#8a5a00; --bad:#8f2424; --accent:#0f5cc0; }
 * { box-sizing:border-box; }
@@ -100,6 +123,14 @@ td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .ev p { margin:2px 0 0; font-size:.86rem; color:#33475b; overflow-wrap:anywhere; }
 .ev a { font-size:.88rem; color:var(--accent); overflow-wrap:anywhere; }
 .missing { margin:6px 0 0; padding-left:18px; color:var(--warn); font-size:.84rem; }
+.crm-intent { display:inline-block; font-size:.72rem; font-weight:700; padding:1px 7px; border-radius:999px; border:1px solid var(--line); }
+.crm-intent.t-hot { color:var(--ok); border-color:var(--ok); } .crm-intent.t-warm { color:var(--warn); border-color:var(--warn); } .crm-intent.t-cold { color:var(--muted); }
+.crm-status { display:inline-block; font-size:.74rem; font-weight:700; padding:2px 8px; border-radius:999px; background:#eef2f6; color:#33475b; }
+.crm-status.s-contacted, .crm-status.s-queued { background:#e3ecf9; color:#134a9b; } .crm-status.s-replied, .crm-status.s-call { background:#fff1d6; color:var(--warn); }
+.crm-status.s-pilot, .crm-status.s-paid { background:#dff3ea; color:var(--ok); } .crm-status.s-lost, .crm-status.s-no_reply { background:#f8e3e3; color:var(--bad); }
+.ev-quote { margin:2px 0; font-size:.84rem; color:#33475b; overflow-wrap:anywhere; }
+details summary { cursor:pointer; color:var(--accent); font-size:.82rem; }
+pre { white-space:pre-wrap; background:#f3f6fa; border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:.8rem; margin:6px 0 0; }
 code { background:#eef2f6; padding:1px 5px; border-radius:4px; font-size:.85em; }
 a { color:var(--accent); }
 footer { color:var(--muted); font-size:.8rem; margin-top:18px; }
@@ -112,11 +143,13 @@ def render_dashboard(state):
     tops = [o for o in ops if o["latest"]["verdict"] != "rejected"]
     picks = pick_top(state)
     counts = {k: sum(1 for o in ops if o["latest"]["verdict"] == k) for k in VERDICT_RANK}
+    crm = prospects.counts(state)
 
     tiles = "".join('<div class="tile"><b>%s</b><span>%s</span></div>' % (_esc(v), _esc(k)) for k, v in [
         ("themes", len(ops)), ("validated", counts["validated"]), ("promising", counts["promising"]),
-        ("rejected", counts["rejected"]), ("signals", run["stats"]["signals"] if run else 0),
-        ("new this run", run["new_signals"] if run else 0),
+        ("rejected", counts["rejected"]), ("prospects", crm["total"]), ("hot leads", crm["hot"]),
+        ("contacted", crm["contacted"]), ("replied+", crm["replied"]), ("paid", crm["paid"]),
+        ("signals", run["stats"]["signals"] if run else 0), ("new this run", run["new_signals"] if run else 0),
     ])
 
     top_html = ""
@@ -196,17 +229,19 @@ def render_dashboard(state):
     return """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>discovery-cycle dashboard</title><style>%s</style></head>
-<body><header><h1>discovery-cycle</h1><p>Hunter → Validator → Inventor → Builder. Every score below counts phrases found in the cited public posts.</p></header>
+<body><header><h1>discovery-cycle</h1><p>Hunter → Validator → Customer Finder → Inventor → Builder. Scores count phrases in cited public posts; prospects are named people with drafted messages and a status you update as you contact them.</p></header>
 <main>
 <div class="tiles">%s</div>
 <p class="muted">%s</p>
 <section><h2>Top candidate this cycle</h2>%s</section>
+<section><h2>Customer pipeline <span class="muted">(newest leads first; update statuses with <code>python3 -m discovery interactive</code> or <code>serve</code>)</span></h2>%s
+<p class="muted">Intent is a phrase count, not a promise. Only a logged reply or payment counts as a customer.</p></section>
 <section><h2>Ranking</h2><table><thead><tr><th>Opportunity</th><th>Verdict</th><th>Score</th><th>Pain</th><th>Change</th></tr></thead><tbody>%s</tbody></table>
 <p class="muted">Scores are evidence counts, not market truth. A validated score still needs paying customers before it means revenue.</p></section>
 <section><h2>Detail</h2>%s</section>
 <section><h2>Runs</h2><table><thead><tr><th>Run</th><th>Fetches</th><th>Signals</th><th>Fetches ok</th><th>Verdicts</th></tr></thead><tbody>%s</tbody></table></section>
 <footer>Generated by discovery-cycle. Files: <code>output/latest_report.md</code>, <code>build/&lt;theme&gt;/</code>. Nothing was sent to anyone.</footer>
-</main></body></html>""" % (CSS, tiles, run_meta, top_html, row_html, ops_html, runs_html)
+</main></body></html>""" % (CSS, tiles, run_meta, top_html, _pipeline_html(state), row_html, ops_html, runs_html)
 
 
 def render_report_md(state):
@@ -221,6 +256,7 @@ def render_report_md(state):
                 run["stats"]["signals"], run["new_signals"], len(run["stats"]["errors"])),
             "",
             "Verdicts: " + ", ".join("%s=%d" % kv for kv in run.get("verdicts", {}).items()),
+            "Prospects: %d new this run, %d in the pipeline." % (run.get("prospects_new", 0), run.get("prospects_total", 0)),
             "",
         ]
     lines += ["## Ranking", "", "| # | Opportunity | Verdict | Score | Pain | Change | Evidence |", "| --- | --- | --- | --- | --- | --- | --- |"]
@@ -244,7 +280,17 @@ def render_report_md(state):
         lines += ["## Top candidate", "", "**%s** — %s. Package: `build/%s/`. Spec: `%s`." % (inventor.NAME_SEEDS.get(picks["theme_id"], picks["label"]), picks["label"], picks["theme_id"], sol_path), ""]
     else:
         lines += ["## Top candidate", "", "None. No theme reached 'promising' or 'validated' yet.", ""]
+    crm = prospects.counts(state)
+    lines += ["## Customer pipeline", "",
+              "Prospects %d · hot (untouched) %d · contacted %d · replied or further %d · paid pilot %d · paid recurring %d." % (
+                  crm["total"], crm["hot"], crm["contacted"], crm["replied"], crm["pilot"], crm["paid"]), "",
+              "| # | Prospect | Theme | Intent | Status | Post | Id |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    for i, p in enumerate(prospects.list_prospects(state)[:15], 1):
+        lines.append("| %d | %s | %s | %d/100 (%s) | %s | [post](%s) | `%s` |" % (
+            i, (p.get("author") or "anon").replace("|", "/"), p.get("label"), p.get("intent", 0), p.get("tier"),
+            p.get("status"), p.get("url") or "#", p.get("id")))
+    lines += ["", "Drafted first messages for each prospect are in the built package's `outreach.md` and in the interactive console.", ""]
     if run and run["stats"]["errors"]:
         lines += ["## Fetch errors", ""] + ["- %s / %s (%s): %s" % (e["theme"], e["kind"], e["query"], e["error"]) for e in run["stats"]["errors"]] + [""]
-    lines += ["## Limits", "", "- Evidence is public posts and headlines; no customer interviews, no revenue, no product test.", "- Reddit is blocked from this workspace (403) and is not scanned; reviews and paid industry reports are not scanned.", "- A 'validated' verdict means the evidence phrases are present, not that anyone has paid.", ""]
+    lines += ["## Limits", "", "- Evidence is public posts and headlines; no customer interviews or product test.", "- Reddit is blocked from this workspace (403) and is not scanned; reviews and paid industry reports are not scanned.", "- A 'validated' verdict means the evidence phrases are present, not that anyone has paid.", "- Prospect intent is a phrase count on one public post. Messages are drafted, never sent; statuses only change when the operator logs what they actually did.", ""]
     return "\n".join(lines)

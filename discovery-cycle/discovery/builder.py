@@ -127,25 +127,37 @@ def _landing_html(theme, sol):
     }
 
 
-def _outreach(theme, sol, op):
-    w = _witnesses(op)
+def _outreach(theme, sol, op, prospect_recs=None):
     lines = ["# Outreach pack — %s" % sol["name"], "",
-             "Goal: 20 one-to-one messages to people who **publicly described this problem**. No mass email, no scraping DMs: every message references the person's own post and asks about cost, not for a sale.", "",
-             "## Witnesses (public posts found this cycle)", ""]
-    if not w:
-        lines.append("_No pain witnesses found in this cycle — wait for the hunter's next run._")
-    for i, e in enumerate(w, 1):
-        lines.append("%d. %s — %s — %s" % (i, (e.get("author") or "anon"), e.get("source"), e.get("url")))
-        lines.append("   > \"%s\"" % (e.get("text") or "")[:180])
-    lines += ["", "## Message template (HN / forum comment or DM)", "",
-              "Subject: your post about __TOPIC__", "",
-              "Hi __NAME__ — I saw your post about __TOPIC__ (__LINK__). I'm researching how much this costs people today, not selling anything yet.", "",
-              "Two quick questions if you have a minute:", "- What does this cost you per month in time or money?", "- What have you tried so far?", "",
-              "Thanks, __YOUR_NAME__", "",
-              "## After a reply", "",
-              "- Offer a **manual** run of the workflow for free for the first 2 replies (concierge).",
+             "Goal: 20 one-to-one messages to people who **publicly described this problem**. No mass email, no scraping DMs: every message references the person's own post and asks about cost, not for a sale.", ""]
+    if prospect_recs:
+        crm = os.path.join("..", "..", "data", "state.json")
+        lines += ["## Personalized first messages (top %d prospects by intent)" % len(prospect_recs), "",
+                  "Statuses live in the CRM (`%s`, or the interactive console: `python3 -m discovery serve`). Mark a prospect `contacted` only after you actually send the message." % crm, ""]
+        for i, p in enumerate(prospect_recs, 1):
+            lines += ["### %d. %s — intent %d/100 (%s) — [post](%s)" % (i, p.get("author") or "anon", p.get("intent", 0), p.get("tier"), p.get("url") or "#"),
+                      "", "Why this lead: " + ("; ".join(p.get("reasons") or []) or "weak signal"), "",
+                      "```", p.get("draft") or "", "```", ""]
+            if p.get("offer_message"):
+                lines += ["After they reply:", "", "```", p["offer_message"], "```", ""]
+    else:
+        w = _witnesses(op)
+        lines += ["## Witnesses (public posts found this cycle)", ""]
+        if not w:
+            lines.append("_No pain witnesses found in this cycle — wait for the hunter's next run._")
+        for i, e in enumerate(w, 1):
+            lines.append("%d. %s — %s — %s" % (i, (e.get("author") or "anon"), e.get("source"), e.get("url")))
+            lines.append("   > \"%s\"" % (e.get("text") or "")[:180])
+        lines += ["", "## Message template (HN / forum comment or DM)", "",
+                  "Subject: your post about __TOPIC__", "",
+                  "Hi __NAME__ — I saw your post about __TOPIC__ (__LINK__). I'm researching how much this costs people today, not selling anything yet.", "",
+                  "Two quick questions if you have a minute:", "- What does this cost you per month in time or money?", "- What have you tried so far?", "",
+                  "Thanks, __YOUR_NAME__", ""]
+    lines += ["## After a reply", "",
+              "- Offer a **manual** run of the workflow for free for the first 2 replies (concierge), or a paid pilot directly if they ask for price.",
               "- Then ask for a paid pilot at your middle tier: %s." % (sol["pricing"][1]["price"] if len(sol["pricing"]) > 1 else "$99"),
-              "- Record budget language verbatim; it is the strongest validator signal.", ""]
+              "- Record budget language verbatim; it is the strongest validator signal.",
+              "- Log every step with `python3 -m discovery interactive` (or the web console): `mark <id> <status> <note>`.", ""]
     return "\n".join(lines)
 
 
@@ -185,14 +197,14 @@ def _experiments(sol):
     ])
 
 
-def build_package(theme, op, sol, build_root):
+def build_package(theme, op, sol, build_root, prospects=None):
     """Write the package. Returns (dir, [files])."""
     out = os.path.join(build_root, slug(theme["id"]))
     val = op["latest"]
     files = {
         "one_pager.md": _one_pager(theme, op, sol, val),
         "landing.html": _landing_html(theme, sol),
-        "outreach.md": _outreach(theme, sol, op),
+        "outreach.md": _outreach(theme, sol, op, prospects),
         "mvp_backlog.md": _backlog(theme, sol),
         "experiments.md": _experiments(sol),
         "solution.json": json.dumps(sol, ensure_ascii=False, indent=1),

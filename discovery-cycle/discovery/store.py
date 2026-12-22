@@ -19,7 +19,8 @@ def now_iso():
 
 
 def new_state():
-    return {"version": VERSION, "created_at": now_iso(), "runs": [], "opportunities": {}, "built": {}}
+    # "prospects" is the customer pipeline (see prospects.py); additive since v1.
+    return {"version": VERSION, "created_at": now_iso(), "runs": [], "opportunities": {}, "built": {}, "prospects": {}}
 
 
 def load(path):
@@ -35,6 +36,7 @@ def load(path):
     state.setdefault("runs", [])
     state.setdefault("opportunities", {})
     state.setdefault("built", {})
+    state.setdefault("prospects", {})
     return state
 
 

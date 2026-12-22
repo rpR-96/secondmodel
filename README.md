@@ -97,13 +97,18 @@ concurrency check on `/api/route` (12 distinct ids, `total` = 12).
 
 ## Continuous discovery cycle (`discovery-cycle/`)
 
-A second component next to SecondModel: a repeatable pipeline that scans public
-signals for 13 problem themes, scores the evidence, drafts a solution, and writes a
-launch package for the top pick. Run it with:
+A second component next to SecondModel: a repeatable, customer-first pipeline that
+scans public signals for 13 problem themes, scores the evidence, finds the named
+people whose posts describe the problem, drafts a solution and a personalised first
+message for each, and writes a launch package for the top pick. It keeps a small CRM
+(status per prospect) that you update as you actually contact people.
 
 ```bash
-cd discovery-cycle && python3 -m discovery          # or: --themes expat_tax --days 90
-python3 -m unittest discover -s tests -v             # 18 offline tests
+cd discovery-cycle
+python3 -m discovery                 # run one cycle (or: run --themes expat_tax --days 90)
+python3 -m discovery interactive     # terminal console: run, prospects, draft, mark, next
+python3 -m discovery serve           # local web console at http://127.0.0.1:8020/
+python3 -m unittest discover -s tests -v   # 31 offline tests
 ```
 
-See `discovery-cycle/README.md` for the four stages, sources, outputs and limits.
+See `discovery-cycle/README.md` for the five stages, the console, sources, outputs and limits.
