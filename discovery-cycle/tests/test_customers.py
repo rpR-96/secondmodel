@@ -12,7 +12,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 
-from discovery import pipeline, prospects, repl, server, store  # noqa: E402
+from discovery import founder, pipeline, prospects, repl, server, store, validator  # noqa: E402
 from discovery.themes import THEMES  # noqa: E402
 
 
@@ -332,6 +332,62 @@ class ServerTests(unittest.TestCase):
         self.assertIn("/api/review", self.req("GET", "/console.js")[2].decode("utf-8"))
         self.assertEqual(self.req("GET", "/nope")[0], 404)
         self.assertEqual(self.req("GET", "/api/run")[0], 404)
+
+    def test_opportunity_detail_endpoint(self):
+        status, hdrs, body = self.req("GET", "/api/opportunity?theme=manual_data")
+        self.assertEqual(status, 200)
+        self.assertTrue(hdrs["content-type"].startswith("application/json"))
+        d = json.loads(body)
+        self.assertEqual((d["theme_id"], d["verdict"]), ("manual_data", "validated"))
+        # every score component arrives with its weight, and the parts add up to the demand score
+        self.assertEqual([c["key"] for c in d["components"]], list(validator.WEIGHTS))
+        self.assertEqual([c["max"] for c in d["components"]], list(validator.WEIGHTS.values()))
+        self.assertEqual(sum(c["points"] for c in d["components"]), d["score"])
+        self.assertEqual(len(d["checks"]), 7)
+        self.assertTrue(all(c["passed"] in (True, False) for c in d["checks"]))
+        # priority parts are the numbers that were actually used, so the formula in the dialog adds up
+        pp = d["priority_parts"]
+        self.assertEqual(d["priority"], round(0.5 * pp["validation"] + 0.3 * pp["fit"] + 0.2 * pp["gap"]))
+        self.assertEqual(pp["fit"], d["fit"]["score"])
+        self.assertEqual(d["fit"]["profile"]["budget"], founder.PROFILE["budget"])
+        self.assertTrue(d["competition"]["products"])
+        self.assertTrue(d["competition"]["gap"])
+        self.assertEqual(d["solution"]["theme_id"], "manual_data")
+        self.assertTrue(d["solution"]["pricing"] and d["solution"]["first_experiment"]["steps"])
+        self.assertTrue(d["evidence"] and all("quote" in e and "url" in e for e in d["evidence"]))
+        self.assertIn("level_label", d["proof"])
+        # only known theme ids are accepted; a known theme with no stored opportunity is a 404
+        self.assertEqual(self.req("GET", "/api/opportunity?theme=../../etc")[0], 400)
+        self.assertEqual(self.req("GET", "/api/opportunity")[0], 400)
+        self.assertEqual(self.req("GET", "/api/opportunity?theme=grant_writing")[0], 404)
+        self.assertEqual(self.req("GET", "/api/opportunity?theme=manual_data", headers={"Host": "evil.example"})[0], 403)
+        # the console ships a real Details button per row and the dialog it opens
+        page = self.req("GET", "/")[2].decode("utf-8")
+        self.assertIn('id="opp-detail"', page)
+        self.assertIn('id="detail-close"', page)
+        self.assertIn('id="detail-body"', page)
+        js = self.req("GET", "/console.js")[2].decode("utf-8")
+        self.assertIn("/api/opportunity?theme=", js)
+        self.assertIn('el("button", "ghost", "Details")', js)
+        self.assertIn("detailsButton(o)", js)
+        self.assertIn("showModal", js)
+
+    def test_opportunity_detail_handles_missing_scores(self):
+        # a rejected theme is never given a solution, and an old record without fit/competition still renders
+        state = {"opportunities": {"manual_data": {
+            "theme_id": "manual_data", "evidence": [],
+            "latest": {"score": 10, "verdict": "rejected", "components": {}, "checks": {}, "missing": ["worth_paying"],
+                       "counts": {}, "quality": {}, "matched": {}},
+        }}, "prospects": {}}
+        d = server.opportunity_payload(state, "manual_data")
+        self.assertEqual(d["verdict"], "rejected")
+        self.assertIsNone(d["solution"])
+        self.assertIsNone(d["fit"])
+        self.assertIsNone(d["competition"])
+        self.assertEqual(len(d["components"]), len(validator.WEIGHTS))
+        self.assertEqual(d["priority"], round(0.5 * 10 + 0.3 * 60 + 0.2 * 50))
+        self.assertEqual(d["priority_parts"], {"validation": 10, "fit": 60, "gap": 50})
+        self.assertIsNone(server.opportunity_payload(state, "late_payment"))
 
     def test_prospect_post_roundtrip_and_validation(self):
         st = json.loads(self.req("GET", "/api/state")[2])

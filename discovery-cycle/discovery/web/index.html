@@ -71,6 +71,14 @@
     <div id="prospects"></div>
   </section>
 
+  <dialog id="opp-detail" class="detail" aria-labelledby="detail-title">
+    <div class="detail-head">
+      <h3 id="detail-title">Opportunity details</h3>
+      <button id="detail-close" type="button" class="ghost">Close</button>
+    </div>
+    <div id="detail-body"></div>
+  </dialog>
+
   <footer>
     <p>Local-only console: binds to 127.0.0.1, no login. Nothing here sends a message or contacts anyone. Statuses are what you report; only set them after you actually did or heard something. A draft must be marked human-reviewed before it can be queued or marked contacted (changing it invalidates the review), and first contacts are capped per day.</p>
     <p>Files: <code>data/state.json</code>, <code>output/latest_report.md</code>, <code>output/dashboard.html</code>, <code>build/&lt;theme&gt;/</code>.</p>

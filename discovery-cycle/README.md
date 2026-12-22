@@ -165,6 +165,21 @@ one cycle runs at a time (a second request gets 409). The API has a matching
 `POST /api/review` endpoint; `POST /api/prospect` accepts `amount` (pilot/paid only)
 and `review: true` to record review and status in one step.
 
+Every row in **Opportunities** has a **Details** button that opens a dialog with the
+full record for that theme, loaded from `GET /api/opportunity?theme=<theme_id>`:
+verdict and customer proof, the priority formula with its parts
+(`0.5 × demand score + 0.3 × founder fit + 0.2 × competitive gap`), the six score
+components and their maxima, the seven validation checks, evidence-quality counts
+(freshness, distinct pain voices, repetition, buying intent), matched phrases,
+founder fit with each factor's level, competitors with pricing and gap, the solution
+spec (customer, value proposition, wedge, MVP features, pricing tiers, moat, risks,
+first experiment), and the cited public posts. The endpoint recomputes the solution
+from the stored verdict and evidence, so it never goes stale against the inventor;
+it answers 400 for an unknown theme id and 404 when the theme has no stored
+opportunity yet. Rejected verdicts show no solution, fit uses the neutral fallback
+if unscored, and the gap uses 50, so the displayed formula always adds up to the
+priority. The dialog closes with its Close button, a click on the backdrop, or Esc.
+
 **CRM statuses** are set by you and only when you actually did the thing. The agent
 never sends a message and never changes a status by itself:
 `new` (found), `queued`, `contacted`, `replied`, `call`, `pilot` (paying pilot),
@@ -258,14 +273,15 @@ query/relevance filter it no longer clears the bar. Top pick built: `ExpatPack`.
 python3 -m unittest discover -s tests -v
 ```
 
-43 offline tests in three files: `tests/test_cycle.py` (canned HN/News payloads,
+45 offline tests in three files: `tests/test_cycle.py` (canned HN/News payloads,
 scoring, state merge/dedupe/caps, package generation, dashboard escaping, two-run
 pipeline with a fake hunter), `tests/test_customers.py` (intent scoring and person
 filter, prospect dedupe and status validation, the review gate, draft-edit
 invalidation, the daily first-contact limit, amounts and revenue proof, customer-first
 pipeline and outreach, a scripted REPL session, and the web console over real HTTP —
 assets and headers, reviewed/amount round-trip, malformed/oversize/wrong-type
-bodies, Host/Origin rejection, run validation + 409 lock + summary, build endpoint)
+bodies, Host/Origin rejection, run validation + 409 lock + summary, build endpoint,
+the opportunity details endpoint and its formula, rejected/missing themes)
 and `tests/test_quality.py` (strong vs weak buying intent, old posts and one-person
 repetition, distinct-voice recurrence, founder-fit bounds and priority weighting,
 competitor check products/saturation/gap score, proof-first ranking and neutral

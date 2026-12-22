@@ -8,9 +8,9 @@ import json
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from . import dashboard, inventor, pipeline, prospects, store
+from . import dashboard, inventor, pipeline, prospects, store, validator
 from .themes import THEMES
 
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
@@ -55,6 +55,56 @@ def public_prospect(p):
                        "amount": h.get("amount")}
                       for h in (p.get("history") or [])[-3:]]
     return out
+
+
+COMPONENT_LABELS = {
+    "recurrence": "Recurrence", "severity": "Severity", "willingness_to_pay": "Willingness to pay",
+    "momentum": "Momentum", "solvability": "Solvability", "gap": "Gap",
+}
+CHECK_LABELS = {
+    "real": "People describe a real problem", "recurring": "It recurs over time",
+    "repeated": "Repeated by distinct voices", "costly": "It costs money or time",
+    "worth_paying": "Someone says they would pay", "solvable": "Solvable with software or a service",
+    "timely": "Recent / rising",
+}
+
+
+def opportunity_payload(state, theme_id):
+    """Everything known about one opportunity: scores with their parts, evidence, fit, competitors, solution."""
+    theme = next((t for t in THEMES if t["id"] == theme_id), None)
+    op = (state.get("opportunities") or {}).get(theme_id) if theme else None
+    if not op or not op.get("latest"):
+        return None
+    v = op["latest"]
+    fit = op.get("fit") or {}
+    comp = op.get("competition") or {}
+    component_values = v.get("components") or {}
+    components = [{"key": k, "label": COMPONENT_LABELS.get(k, k), "points": component_values.get(k), "max": w}
+                  for k, w in validator.WEIGHTS.items()]
+    checks = v.get("checks") or {}
+    solution = None
+    if v.get("verdict") != "rejected":
+        solution = inventor.invent(theme, v, fit=fit, competition=comp)
+    evidence = [{"title": e.get("title"), "url": e.get("url"), "author": e.get("author"), "date": e.get("date"),
+                 "type": e.get("type"), "source": e.get("source"), "quote": (e.get("text") or "")[:320]}
+                for e in validator.top_evidence(op.get("evidence") or [], limit=6)]
+    return {
+        "theme_id": theme_id, "label": theme["label"], "name": inventor.NAME_SEEDS.get(theme_id, theme["label"]),
+        "verdict": v.get("verdict"), "score": v.get("score"), "form": v.get("form"),
+        "components": components,
+        "checks": [{"key": k, "label": CHECK_LABELS.get(k, k), "passed": bool(checks.get(k))} for k in CHECK_LABELS],
+        "missing": list(v.get("missing") or []),
+        "counts": v.get("counts") or {}, "quality": v.get("quality") or {}, "matched": v.get("matched") or {},
+        "priority": dashboard.priority_of(op),
+        "priority_parts": {
+            "validation": v.get("score"),
+            "fit": fit.get("score", dashboard.NEUTRAL_FIT) if fit else dashboard.NEUTRAL_FIT,
+            "gap": comp.get("gap_score", 50) if comp else 50,
+        },
+        "fit": fit or None, "competition": comp or None, "solution": solution,
+        "proof": prospects.proof(state, theme_id),
+        "evidence": evidence,
+    }
 
 
 def state_payload(state):
@@ -156,7 +206,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._host_ok():
             return self._json(403, {"error": "loopback Host required"})
-        path = urlsplit(self.path).path
+        parts = urlsplit(self.path)
+        path = parts.path
         try:
             if path in ASSETS:
                 name, ctype = ASSETS[path]
@@ -164,6 +215,14 @@ class ConsoleHandler(BaseHTTPRequestHandler):
                     return self._send(200, ctype, f.read())
             if path == "/api/state":
                 return self._json(200, state_payload(store.load(pipeline.state_path(self.server.base_dir))))
+            if path == "/api/opportunity":
+                tid = (parse_qs(parts.query).get("theme") or [""])[0]
+                if tid not in {t["id"] for t in THEMES}:
+                    return self._json(400, {"error": "theme must be one of the theme ids in themes.py"})
+                detail = opportunity_payload(store.load(pipeline.state_path(self.server.base_dir)), tid)
+                if detail is None:
+                    return self._json(404, {"error": "no opportunity stored for that theme yet; run the cycle first"})
+                return self._json(200, detail)
             if path == "/favicon.ico":
                 return self._send(204, "text/plain", b"")
             return self._json(404, {"error": "not found"})

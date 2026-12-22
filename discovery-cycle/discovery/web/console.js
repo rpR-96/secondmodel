@@ -157,6 +157,8 @@
       const dash = (v) => (v === null || v === undefined ? "—" : v);
       for (const v of [o.score, o.priority, dash(o.fit), dash(o.gap), o.proof || "—", o.pain, o.change, o.hot + "/" + o.prospects]) tr.appendChild(el("td", "num", v));
       const td3 = el("td");
+      td3.appendChild(detailsButton(o));
+      td3.appendChild(document.createTextNode(" "));
       if (o.verdict === "rejected") {
         td3.appendChild(el("span", "muted", "not buildable"));
       } else if (o.built) {
@@ -189,6 +191,214 @@
       }
     });
     return b;
+  }
+
+  function detailsButton(o) {
+    const b = el("button", "ghost", "Details");
+    b.type = "button";
+    b.title = "Show the full scores, evidence and plan for " + o.name;
+    b.setAttribute("aria-label", "Details for " + o.name);
+    b.addEventListener("click", () => openDetails(o));
+    return b;
+  }
+
+  async function openDetails(o) {
+    const dlg = $("opp-detail");
+    const body = $("detail-body");
+    $("detail-title").textContent = o.name + " — full details and scores";
+    body.textContent = "";
+    body.appendChild(el("p", "muted", "Loading…"));
+    if (!dlg.open) dlg.showModal();
+    let d;
+    try {
+      d = await api("/api/opportunity?theme=" + encodeURIComponent(o.theme_id));
+    } catch (e) {
+      body.textContent = "";
+      body.appendChild(el("p", "msg bad", "Could not load details: " + e.message));
+      return;
+    }
+    body.textContent = "";
+    renderDetails(d, body);
+  }
+
+  function dSection(body, title) {
+    const s = el("section", "d-sec");
+    s.appendChild(el("h4", null, title));
+    body.appendChild(s);
+    return s;
+  }
+
+  function dTable(box, head, rows, cls) {
+    const t = el("table", cls || null);
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const h of head) hr.appendChild(el("th", null, h));
+    thead.appendChild(hr);
+    t.appendChild(thead);
+    const tb = el("tbody");
+    for (const r of rows) {
+      const tr = el("tr");
+      for (const c of r) tr.appendChild(el("td", null, c === null || c === undefined ? "—" : c));
+      tb.appendChild(tr);
+    }
+    t.appendChild(tb);
+    box.appendChild(t);
+  }
+
+  function dPara(box, cls, text) {
+    if (text) box.appendChild(el("p", cls || null, text));
+  }
+
+  function dList(box, tag, items) {
+    const l = el(tag);
+    for (const x of items) l.appendChild(el("li", null, x));
+    box.appendChild(l);
+    return l;
+  }
+
+  function renderDetails(d, body) {
+    const dash = (v) => (v === null || v === undefined ? "—" : v);
+    const top = el("div", "d-top");
+    top.appendChild(el("span", "badge " + d.verdict, d.verdict));
+    top.appendChild(el("strong", null, d.label));
+    if (d.form) top.appendChild(el("span", "muted", " · form: " + d.form));
+    body.appendChild(top);
+    const pr = d.proof || {};
+    dPara(body, "muted", "Customer proof: " + (pr.level_label || "none") + " · collected $" + Number(pr.collected || 0).toFixed(2) +
+      " · MRR $" + Number(pr.mrr || 0).toFixed(2) + " · pilots " + (pr.pilots || 0) + " · paid " + (pr.paid || 0));
+
+    const sc = dSection(body, "Scores");
+    const pp = d.priority_parts || {};
+    dPara(sc, "d-formula", "Priority " + d.priority + " = 0.5 × demand score " + dash(pp.validation) + " + 0.3 × founder fit " +
+      dash(pp.fit) + " + 0.2 × competitive gap " + dash(pp.gap));
+    dTable(sc, ["Score component", "Points", "Max"], (d.components || []).map((c) => [c.label, c.points, c.max])
+      .concat([["Demand score (sum)", d.score, 100]]), "d-measure");
+    dPara(sc, "muted", "Points are phrase counts in the cited public posts, capped per component. A high score is a lead, not a sale.");
+
+    const ck = dSection(body, "Validation checks");
+    const ul = el("ul", "d-checks");
+    for (const c of d.checks || []) ul.appendChild(el("li", c.passed ? "yes" : "no", (c.passed ? "✓ " : "✗ ") + c.label));
+    ck.appendChild(ul);
+    if (d.missing && d.missing.length) dPara(ck, "muted", "Missing: " + d.missing.join(", "));
+
+    const q = d.quality || {};
+    const c = d.counts || {};
+    const qs = dSection(body, "Evidence quality");
+    dTable(qs, ["Measure", "Value"], [
+      ["Evidence items", c.evidence], ["Pain signals", c.pain], ["Change signals", c.change],
+      ["Fresh (≤ 180 days)", q.fresh], ["Last 90 days", q.fresh_90], ["Older than 180 days", q.stale],
+      ["Freshness", q.freshness], ["Distinct pain voices", c.pain_voices], ["Threads", q.threads],
+      ["Repetition", q.repetition], ["Buying intent", q.buying],
+      ["Strong buying-intent items", q.strong_wtp_items], ["Weak buying-intent items", q.weak_wtp_items],
+    ], "d-measure");
+    if (q.pain_voices && q.pain_voices.length) dPara(qs, "muted", "Voices: " + q.pain_voices.join(", "));
+
+    const m = d.matched || {};
+    const mt = dSection(body, "Matched phrases in the posts");
+    const chips = el("p", "d-terms");
+    let any = false;
+    const addChip = (label, list) => {
+      if (list && list.length) { any = true; chips.appendChild(el("span", "chip", label + ": " + list.join(", "))); }
+    };
+    addChip("Strong buying intent", m.strong_wtp);
+    addChip("Weak buying intent", m.weak_wtp);
+    addChip("Momentum", m.momentum);
+    addChip("Solvability", m.solvability);
+    addChip("Gap", m.gap);
+    if (m.cost_groups) for (const k of Object.keys(m.cost_groups)) addChip("Cost (" + k + ")", m.cost_groups[k]);
+    if (any) mt.appendChild(chips); else dPara(mt, "muted", "No scoring phrases matched.");
+
+    const fs = dSection(body, "Founder fit");
+    const f = d.fit;
+    if (f && f.parts) {
+      dPara(fs, "d-formula", "Fit score " + f.score + " / " + (f.max || 100));
+      dTable(fs, ["Fit factor", "Level", "Points", "Max"], Object.keys(f.parts).map((k) => {
+        const p = f.parts[k];
+        return [k, (p.label || "") + " (" + p.level + "/5)", p.points, p.max];
+      }), "d-measure");
+      dPara(fs, "muted", f.notes || "");
+      if (f.profile) dList(fs, "ul", Object.keys(f.profile).map((k) => k + ": " + f.profile[k]));
+    } else {
+      dPara(fs, "muted", "Founder fit not scored yet; ranking used the neutral fallback (60).");
+    }
+
+    const cs = dSection(body, "Competitors and gap");
+    const comp = d.competition;
+    if (comp && comp.products) {
+      dPara(cs, "d-formula", "Gap score " + dash(comp.gap_score) + " / 100 · saturation: " + (comp.saturation || "—") + " · " +
+        (comp.product_count || 0) + " products" + (comp.checked_on ? " · pricing checked " + comp.checked_on : ""));
+      dTable(cs, ["Product", "Pricing", "Common complaint", "Mentions"], (comp.products || []).map((p) => [p.name, p.pricing, p.complaint, p.mentions]));
+      dPara(cs, null, comp.gap || "");
+      if (comp.reviews && comp.reviews.length) {
+        cs.appendChild(el("h5", null, "Live comments (" + comp.reviews.length + ")"));
+        const rl = el("ul", "d-reviews");
+        for (const r of comp.reviews) {
+          const li = el("li");
+          li.appendChild(el("span", "muted", (r.product ? r.product + " · " : "") + (r.author || "?") + " " + (r.date || "").slice(0, 10) + ": "));
+          li.appendChild(document.createTextNode("\u201C" + (r.text || "") + "\u201D "));
+          if (r.url) {
+            const a = el("a", null, "link");
+            a.href = r.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+            li.appendChild(a);
+          }
+          rl.appendChild(li);
+        }
+        cs.appendChild(rl);
+      } else {
+        dPara(cs, "muted", "No live comments found (the review lookup is best-effort).");
+      }
+      dPara(cs, "muted", comp.note || "");
+    } else {
+      dPara(cs, "muted", "No competitor check yet.");
+    }
+
+    const sol = d.solution;
+    if (sol) {
+      const ss = dSection(body, "Solution idea");
+      dPara(ss, "d-formula", sol.name + " — " + sol.form);
+      dPara(ss, null, "Customer: " + sol.customer);
+      dPara(ss, null, "Value proposition: " + sol.value_prop);
+      dPara(ss, null, "Wedge: " + sol.wedge);
+      ss.appendChild(el("h5", null, "MVP features"));
+      dList(ss, "ul", sol.features || []);
+      dTable(ss, ["Tier", "Price", "Includes"], (sol.pricing || []).map((p) => [p.name, p.price, p.includes]));
+      dPara(ss, "muted", sol.pricing_note || "");
+      dPara(ss, null, "Moat: " + (sol.moat || "—"));
+      if (sol.risks && sol.risks.length) {
+        ss.appendChild(el("h5", null, "Risks"));
+        dList(ss, "ul", sol.risks);
+      }
+      dPara(ss, "muted", "Why now: " + (sol.why_now || "—"));
+      const ex = sol.first_experiment;
+      if (ex) {
+        ss.appendChild(el("h5", null, "First experiment: " + ex.name));
+        dPara(ss, null, ex.hypothesis);
+        dList(ss, "ol", ex.steps || []);
+        dPara(ss, "muted", "Pass: " + ex.pass);
+        dPara(ss, "muted", "Kill: " + ex.kill);
+      }
+    }
+
+    const es = dSection(body, "Cited posts");
+    if (d.evidence && d.evidence.length) {
+      const ev = el("ul", "d-ev");
+      for (const e of d.evidence) {
+        const li = el("li");
+        if (e.url) {
+          const a = el("a", null, e.title || e.url);
+          a.href = e.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+          li.appendChild(a);
+        } else {
+          li.appendChild(el("strong", null, e.title || "post"));
+        }
+        li.appendChild(el("span", "muted", " · " + (e.author || "?") + " · " + (e.date || "undated").slice(0, 10) + " · " + (e.type || "") + " · " + (e.source || "")));
+        li.appendChild(el("p", "card-quote", "\u201C" + (e.quote || "") + "\u201D"));
+        ev.appendChild(li);
+      }
+      es.appendChild(ev);
+    } else {
+      dPara(es, "muted", "No stored evidence for this theme.");
+    }
   }
 
   function renderProspects() {
@@ -338,6 +548,8 @@
   });
   $("p-theme").addEventListener("change", renderProspects);
   $("p-status").addEventListener("change", renderProspects);
+  $("detail-close").addEventListener("click", () => $("opp-detail").close());
+  $("opp-detail").addEventListener("click", (e) => { if (e.target === $("opp-detail")) $("opp-detail").close(); });
 
   refresh().catch((e) => msg("Could not load state: " + e.message, "bad"));
 })();
