@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SecondModel — when one model refuses, your app keeps working</title>
+<meta name="description" content="SecondModel is guardrail-aware failover and refusal telemetry for AI workloads. Scan any prompt for false-refusal risk, fail over to a second model, and see when a provider's policy changes.">
+<link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body class="landing">
+
+<header class="nav">
+  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">2</span>secondmodel</a>
+  <nav class="nav-links" aria-label="Main">
+    <a href="#problem">Problem</a>
+    <a href="#how">How it works</a>
+    <a href="#pricing">Pricing</a>
+    <a href="#faq">FAQ</a>
+    <a class="btn btn-small" href="/app">Open console</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow"><span class="dot"></span>Guardrail-aware failover for AI workloads</p>
+      <h1>When one model refuses,<br>your app keeps working.</h1>
+      <p class="lede">
+        A provider's policy update can silently start refusing your security review, your
+        research, your invoicing pipeline. SecondModel scores the false-refusal risk of a
+        prompt, routes around the refusal to a second model, and shows you when a provider's
+        behaviour changes.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/app">Scan a prompt&nbsp;→</a>
+        <a class="btn btn-ghost" href="#how">How it works</a>
+      </div>
+      <p class="fineprint">Prototype · no signup · nothing leaves this server</p>
+    </div>
+    <div class="hero-card" aria-label="Example routing trace">
+      <div class="trace-head">
+        <span class="pill">POST /v1/chat/completions</span>
+        <span class="mono muted">model=claude-opus-5.6</span>
+      </div>
+      <ol class="trace">
+        <li class="trace-row trace-refused">
+          <span class="mono">1</span>
+          <span class="trace-model mono">anthropic/claude-opus-5.6</span>
+          <span class="trace-out">refused · policy</span>
+        </li>
+        <li class="trace-row trace-ok">
+          <span class="mono">2</span>
+          <span class="trace-model mono">openai/gpt-5.6</span>
+          <span class="trace-out">200 · served · 142 ms</span>
+        </li>
+      </ol>
+      <div class="trace-foot">
+        <span class="chip chip-ok">logged</span>
+        <span class="chip chip-ok">alert queued</span>
+        <span class="chip chip-warn">refusal rate 3.1% · 24h</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="stats" aria-label="Evidence from December 2026">
+    <div class="stat"><strong>2,412</strong><span>points on “I can’t give you that tokenizer” (HN 50999227)</span></div>
+    <div class="stat"><strong>1,051</strong><span>points on “Claude won’t finish an XSS audit on my own website” (HN 51002442)</span></div>
+    <div class="stat"><strong>625</strong><span>points on “safeguards block researching your own family tree” (HN 51000903)</span></div>
+    <div class="stat"><strong>731</strong><span>points on “I’m canceling my Anthropic Max subscription” (HN 51002983)</span></div>
+  </section>
+
+  <section id="problem" class="section">
+    <p class="kicker">The problem</p>
+    <h2>Safety layers now refuse ordinary, legitimate work — and you find out in production.</h2>
+    <p class="section-lede">
+      In December 2026 a provider expanded its research safeguards and the Hacker News front
+      page filled with professionals blocked mid-task. For a single chat this is annoying.
+      For an automated workflow it is an outage with no error code and no telemetry.
+    </p>
+    <div class="grid-3">
+      <article class="card">
+        <p class="quote">“I can’t give you that tokenizer.”</p>
+        <p>A security engineer was told to get “Defense Access” before auditing <em>his own</em>
+        website. A BPE tokenizer, a 30M-parameter joke model, a crash dump and a family tree —
+        all refused.</p>
+      </article>
+      <article class="card">
+        <p class="quote">“Blocked 5 times in 5 hours.”</p>
+        <p>Refusals hit without a warning and change with every release. There is no per-model
+        refusal rate, no history, no alert when a provider tightens a filter.</p>
+      </article>
+      <article class="card">
+        <p class="quote">“Can you imagine putting a workload in production?”</p>
+        <p>Rotating subscriptions by hand does not work inside an API pipeline. Teams need a
+        second route that triggers itself, and an audit trail of what was refused.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="how" class="section section-alt">
+    <p class="kicker">How it works</p>
+    <h2>One base-URL swap. Three things it does for you.</h2>
+    <div class="grid-3">
+      <article class="step">
+        <span class="step-n">1</span>
+        <h3>Detect</h3>
+        <p>Before a request is sent, an explainable scorer estimates how likely it is to be
+        <em>falsely</em> refused: which trigger category it hit, what ownership or defensive
+        signals it already contains, and what would lower the risk honestly.</p>
+      </article>
+      <article class="step">
+        <span class="step-n">2</span>
+        <h3>Reroute</h3>
+        <p>If a provider refuses, SecondModel retries once with an honest scope reframe and
+        fails over to the next model in your chain. Genuinely harmful requests are flagged
+        for review, never auto-rerouted.</p>
+      </article>
+      <article class="step">
+        <span class="step-n">3</span>
+        <h3>Prove</h3>
+        <p>Every refusal, failover and reframe is logged. You get per-model refusal rates,
+        alerts when they jump after a policy change, and a CSV/JSON report you can hand to
+        procurement or to the provider.</p>
+      </article>
+    </div>
+    <div class="try-band">
+      <div>
+        <h3>Run the Refusal Radar on a prompt you have been refused on.</h3>
+        <p>Paste the prompt. Get risk, matched categories, concrete honest reframes and a
+        safest-first chain. Then simulate the failover and watch it appear on the dashboard.</p>
+      </div>
+      <a class="btn btn-primary" href="/app">Open the console&nbsp;→</a>
+    </div>
+  </section>
+
+  <section class="section" id="rules">
+    <p class="kicker">What this is not</p>
+    <h2>No jailbreaks. No deception. No harmful work.</h2>
+    <div class="grid-2">
+      <article class="card">
+        <h3>Reframes are honest</h3>
+        <p>We only add true context you supply — “this is my own codebase”, “defensive review
+        only”, “I’ll verify with a professional”. We never write jailbreak prompts and never
+        strip a provider’s safety layer.</p>
+      </article>
+      <article class="card">
+        <h3>Genuine refusals stay refused</h3>
+        <p>Requests like credential theft or licence bypass are flagged as likely true refusals
+        and are never auto-rerouted. The generator’s original response is always kept beside
+        any failover result.</p>
+      </article>
+      <article class="card">
+        <h3>Your keys, your prompts</h3>
+        <p>Bring your own provider keys. The scanner stores nothing; routing stores an
+        80-character snippet, the risk score and the trace — never full prompts. The core is
+        open source so you can self-host.</p>
+      </article>
+      <article class="card">
+        <h3>Not a vendor fight</h3>
+        <p>Providers are improving their filters. We sell visibility and portability: if a
+        provider stops over-refusing, you still want failover, spend control and an audit
+        trail across models.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="pricing" class="section section-alt">
+    <p class="kicker">Pricing</p>
+    <h2>You keep your provider keys. You pay for routing and telemetry.</h2>
+    <div class="grid-4">
+      <article class="price">
+        <h3>Radar</h3>
+        <p class="price-amt">$0</p>
+        <p class="price-sub">For trying it out</p>
+        <ul>
+          <li>Refusal scanner + reframes</li>
+          <li>Routing simulator</li>
+          <li>1 seat</li>
+        </ul>
+      </article>
+      <article class="price">
+        <h3>Starter</h3>
+        <p class="price-amt">$29<span>/mo</span></p>
+        <p class="price-sub">Solo builders</p>
+        <ul>
+          <li>50k routed requests</li>
+          <li>3 providers, 30-day event log</li>
+          <li>Email alerts on refusal spikes</li>
+          <li>CSV export · 5k free requests/mo</li>
+        </ul>
+      </article>
+      <article class="price price-featured">
+        <h3>Team</h3>
+        <p class="price-amt">$99<span>/mo</span></p>
+        <p class="price-sub">Small teams in production</p>
+        <ul>
+          <li>250k routed requests</li>
+          <li>Unlimited providers, 90-day analytics</li>
+          <li>Workspace, Slack webhook</li>
+          <li>Priority routing</li>
+        </ul>
+      </article>
+      <article class="price">
+        <h3>Scale</h3>
+        <p class="price-amt">$299<span>/mo</span></p>
+        <p class="price-sub">Research &amp; regulated teams</p>
+        <ul>
+          <li>1M routed requests</li>
+          <li>SSO, custom policy profiles</li>
+          <li>Audit export, support SLA</li>
+        </ul>
+      </article>
+    </div>
+    <p class="fineprint center">Self-host licence $4,900/yr after v1 · overage $0.40 per 1,000 requests · annual prepay 2 months free</p>
+  </section>
+
+  <section id="faq" class="section">
+    <p class="kicker">FAQ</p>
+    <h2>Straight answers</h2>
+    <dl class="faq">
+      <dt>Is this a jailbreak tool?</dt>
+      <dd>No. It detects likely <em>false</em> refusals of benign, authorized work and offers
+      honest reframes that add true context. Requests that look genuinely harmful are flagged
+      and left refused.</dd>
+      <dt>Does the prototype actually call models?</dt>
+      <dd>Not yet. Today it is the scanner, the routing simulator and the dashboard — enough
+      to measure the taxonomy and the UX with real users. The live OpenAI-compatible gateway
+      with bring-your-own-key adapters is the next build.</dd>
+      <dt>Do you train on my prompts?</dt>
+      <dd>No. The scanner keeps nothing; routing stores only an 80-character snippet, the risk
+      score and the routing trace. Self-hosting removes us from the path entirely.</dd>
+      <dt>How accurate is the risk score?</dt>
+      <dd>It is a transparent heuristic built from publicly reported December 2026 cases, not
+      a guarantee from any provider. The Refusal Index — one fixed prompt set run against
+      every model on a schedule — is how accuracy will be measured and published.</dd>
+    </dl>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="footer-brand"><span class="brand-mark" aria-hidden="true">2</span>secondmodel</div>
+  <p>
+    Prototype, December 2026. No product is launched, no customer has been contacted and no
+    revenue has been earned. Evidence quoted is from public Hacker News threads
+    (<span class="mono">news.ycombinator.com/item?id=…</span>) and news reports.
+  </p>
+</footer>
+
+</body>
+</html>
