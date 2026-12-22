@@ -9,7 +9,7 @@
 <body>
 <header>
   <h1>discovery-cycle console</h1>
-  <p>Hunter &rarr; Validator &rarr; Customer Finder &rarr; Inventor &rarr; Builder. Prospects are named people from public posts; messages are drafted here, you send them, you log what happened.</p>
+  <p>Hunter &rarr; Validator &rarr; Customer Finder &rarr; Inventor &rarr; Builder. Prospects are named people from public posts; a human reviews and edits every draft, sends it personally, and a logged reply or payment is the only customer proof.</p>
 </header>
 <main>
   <div id="msg" class="msg" role="status" aria-live="polite"></div>
@@ -43,6 +43,7 @@
   <section class="panel" id="panel-pipeline" role="tabpanel" aria-labelledby="tab-pipeline" hidden>
     <h2>Customer pipeline</h2>
     <div id="crm-tiles" class="tiles"></div>
+    <p id="crm-proof" class="notice"></p>
     <table class="stages">
       <thead><tr><th>Stage</th><th>Prospects</th></tr></thead>
       <tbody id="stage-rows"></tbody>
@@ -57,7 +58,7 @@
 
   <section class="panel" id="panel-opps" role="tabpanel" aria-labelledby="tab-opps" hidden>
     <h2>Opportunities</h2>
-    <p class="muted">Scores count phrases in cited public posts. A validated score still needs a paying customer.</p>
+    <p class="muted">Ordered by customer proof first, then verdict, then priority = 50% demand score + 30% founder fit + 20% competitive gap. Scores count phrases in cited public posts; a validated score still needs a paying customer.</p>
     <div id="ops" class="ops"></div>
   </section>
 
@@ -71,7 +72,7 @@
   </section>
 
   <footer>
-    <p>Local-only console: binds to 127.0.0.1, no login. Nothing here sends a message or contacts anyone. Statuses are what you report; only set them after you actually did or heard something.</p>
+    <p>Local-only console: binds to 127.0.0.1, no login. Nothing here sends a message or contacts anyone. Statuses are what you report; only set them after you actually did or heard something. A draft must be marked human-reviewed before it can be queued or marked contacted (changing it invalidates the review), and first contacts are capped per day.</p>
     <p>Files: <code>data/state.json</code>, <code>output/latest_report.md</code>, <code>output/dashboard.html</code>, <code>build/&lt;theme&gt;/</code>.</p>
   </footer>
 </main>

@@ -54,6 +54,29 @@ def _one_pager(theme, op, sol, val):
         lines.append(_evidence_line(e))
     c = val["counts"]
     lines += ["", "Counts: %d pain posts, %d change signals, sources: %s." % (c["pain"], c["change"], ", ".join(c["sources"])), ""]
+    q = val.get("quality") or {}
+    if q:
+        lines += ["Evidence quality: %s; %s; %s (%d recent, %d stale items)." % (
+            q.get("freshness", "?"), q.get("repetition", "?"), q.get("buying", "?"), q.get("fresh", 0), q.get("stale", 0)), ""]
+    lines += ["## Founder fit", ""]
+    fit = sol.get("founder_fit") or {}
+    if fit:
+        lines.append("Score %s/100. %s" % (fit.get("score"), fit.get("notes", "")))
+        for key, part in (fit.get("parts") or {}).items():
+            lines.append("- %s: %s (%d/5)" % (key, part.get("label"), part.get("level")))
+        lines.append("")
+    comp = sol.get("competition") or {}
+    if comp:
+        lines += ["## Competitor check (pricing approximate, checked %s)" % comp.get("checked_on", ""), "",
+                  "Saturation: **%s** (%d known products). Gap score %s/100." % (
+                      comp.get("saturation", "?"), comp.get("product_count", 0), comp.get("gap_score", "?")), ""]
+        lines += ["| Product | Approx. pricing | What buyers complain about | Mentions in evidence |", "| --- | --- | --- | --- |"]
+        lines += ["| %s | %s | %s | %d |" % (p["name"], p["pricing"], p["complaint"], p.get("mentions", 0)) for p in comp.get("products") or []]
+        lines += ["", "Remaining gap: " + comp.get("gap", ""), ""]
+        for r in (comp.get("reviews") or [])[:4]:
+            lines.append("- Review (%s) %s: %s %s" % (r.get("product", ""), r.get("author", "anon"), r.get("text", "")[:200], r.get("url", "")))
+        if comp.get("reviews"):
+            lines.append("")
     lines += ["## Customer", "", theme.get("customer", ""), ""]
     lines += ["## Solution", "", "- **Form:** %s" % sol["form"], "- **Wedge:** %s" % sol["wedge"], "- **Name (working title):** %s" % sol["name"], ""]
     lines += ["### MVP features", ""] + ["- %s" % f for f in sol["features"]] + [""]

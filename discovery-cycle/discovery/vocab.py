@@ -52,12 +52,23 @@ COST_GROUPS = {
                     r"\bhell\b", r"exhaust"]),
 }
 
-# Willingness-to-pay signals.
+# Willingness-to-pay signals, split by strength.
+# STRONG: explicit intent to spend, hire or get a quote -> buying intent.
+STRONG_WTP_TERMS = _rx([
+    r"pay for", r"i'?d pay", r"would pay", r"happily pay", r"pay someone", r"\bwe pay\b", r"\bwe paid\b",
+    r"\bpaying \$", r"\bhire\b", r"\bhiring\b", r"freelancer", r"consultant", r"\bquote\b", r"\bbudget\b",
+    r"outsourc", r"worth (?:it|paying|the)",
+])
+# WEAK: mentioning software, tools, prices or agencies in general discussion.
+WEAK_WTP_TERMS = _rx([
+    r"\bpricing\b", r"\bprice\b", r"subscription", r"\bsaas\b", r"\bsoftware\b", r"\btool\b", r"\bservice\b",
+    r"\bagency\b", r"bookkeeper", r"\baccountant\b",
+])
 WTP_TERMS = _rx([
-    r"pay for", r"i'?d pay", r"would pay", r"happily pay", r"pay someone", r"\bhire\b", r"\bhiring\b",
-    r"freelancer", r"consultant", r"\bquote\b", r"\bbudget\b", r"\bpricing\b", r"\bprice\b",
-    r"subscription", r"\bsaas\b", r"\bsoftware\b", r"\btool\b", r"\bservice\b", r"outsourc",
-    r"\bagency\b", r"bookkeeper", r"\baccountant\b", r"worth (?:it|paying|the)",
+    r"pay for", r"i'?d pay", r"would pay", r"happily pay", r"pay someone", r"\bwe pay\b", r"\bwe paid\b",
+    r"\bpaying \$", r"\bhire\b", r"\bhiring\b", r"freelancer", r"consultant", r"\bquote\b", r"\bbudget\b",
+    r"\bpricing\b", r"\bprice\b", r"subscription", r"\bsaas\b", r"\bsoftware\b", r"\btool\b", r"\bservice\b",
+    r"outsourc", r"\bagency\b", r"bookkeeper", r"\baccountant\b", r"worth (?:it|paying|the)",
 ])
 
 # Momentum: external change that makes the problem grow.

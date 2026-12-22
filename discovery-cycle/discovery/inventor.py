@@ -33,7 +33,7 @@ def _why_now(validation):
     return "; ".join(parts)
 
 
-def invent(theme, validation):
+def invent(theme, validation, fit=None, competition=None):
     """Build the solution spec for one theme + its validation result."""
     tid = theme["id"]
     name = NAME_SEEDS.get(tid, theme["label"])
@@ -43,6 +43,8 @@ def invent(theme, validation):
     counts = validation.get("counts") or {}
     m = validation.get("matched") or {}
     gap_terms = (m.get("gap") or [])[:3]
+    competition = competition or {}
+    fit = fit or {}
 
     value_prop = "For %s: %s removes the %s pain%s" % (
         theme.get("customer", "the target customer"),
@@ -51,11 +53,14 @@ def invent(theme, validation):
         (" that people describe as: " + ", ".join(gap_terms)) if gap_terms else "",
     )
 
+    # Safeguards: human-reviewed, personal, capped outreach. Nothing is sent automatically.
     experiment = {
         "name": "Witness outreach + concierge",
         "hypothesis": "At least 3 of 20 people who publicly described this problem will reply, and 1 will describe a budget.",
         "steps": [
-            "Send 20 short, personal messages to the witnesses listed in outreach.md (one per person, referencing their own post).",
+            "Read the witnesses listed in outreach.md and draft one short, personal message per person that references their own post.",
+            "A human reviews and edits each draft before anything is sent; the tool never sends messages itself.",
+            "Send at most 5 first-contact messages per day, one per person, never in bulk.",
             "Ask two questions: what does this cost you today, and what have you tried?",
             "Offer a manual done-for-you run for the first 2 who answer (concierge, no code).",
             "Ask for a paid pilot ($99 or equivalent) before building anything else.",
@@ -84,6 +89,9 @@ def invent(theme, validation):
             "pain": counts.get("pain", 0),
             "change": counts.get("change", 0),
             "sources": counts.get("sources", []),
+            "quality": validation.get("quality") or {},
         },
+        "founder_fit": fit,
+        "competition": competition,
         "first_experiment": experiment,
     }

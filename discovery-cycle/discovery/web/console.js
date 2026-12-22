@@ -65,6 +65,11 @@
   function renderTiles() {
     tileRow("tiles", S.tiles);
     tileRow("crm-tiles", S.crm_tiles);
+    const pr = S.proof || {};
+    const bud = S.outreach_budget || {};
+    $("crm-proof").textContent = "Customer proof: " + (pr.level_label || "no customer conversations logged yet") +
+      " · collected $" + Number(pr.collected || 0).toFixed(2) + " · today's first contacts: " +
+      (bud.used_today || 0) + "/" + (bud.daily_limit || 0) + " — " + (bud.note || "");
     const tb = $("stage-rows");
     tb.textContent = "";
     for (const s of S.status_counts) {
@@ -135,7 +140,7 @@
     const table = el("table");
     const thead = el("thead");
     const hr = el("tr");
-    for (const h of ["Opportunity", "Verdict", "Score", "Pain", "Change", "Prospects", "Package"]) hr.appendChild(el("th", null, h));
+    for (const h of ["Opportunity", "Verdict", "Score", "Priority", "Fit", "Gap", "Proof", "Pain", "Change", "Prospects", "Package"]) hr.appendChild(el("th", null, h));
     thead.appendChild(hr);
     table.appendChild(thead);
     const tbody = el("tbody");
@@ -149,7 +154,8 @@
       const td2 = el("td");
       td2.appendChild(el("span", "badge " + o.verdict, o.verdict));
       tr.appendChild(td2);
-      for (const v of [o.score, o.pain, o.change, o.hot + "/" + o.prospects]) tr.appendChild(el("td", "num", v));
+      const dash = (v) => (v === null || v === undefined ? "—" : v);
+      for (const v of [o.score, o.priority, dash(o.fit), dash(o.gap), o.proof || "—", o.pain, o.change, o.hot + "/" + o.prospects]) tr.appendChild(el("td", "num", v));
       const td3 = el("td");
       if (o.verdict === "rejected") {
         td3.appendChild(el("span", "muted", "not buildable"));
@@ -207,7 +213,9 @@
     head.appendChild(el("strong", null, p.author));
     head.appendChild(el("span", "chip " + p.tier, p.tier + " " + p.intent + "/100"));
     head.appendChild(el("span", "status s-" + p.status, p.status));
-    head.appendChild(el("span", "muted", p.label + " · " + (p.updated_at || "").slice(0, 10)));
+    head.appendChild(el("span", "chip " + (p.reviewed ? "rev-yes" : "rev-no"), p.reviewed ? "reviewed" : "not reviewed"));
+    if (p.amount !== null && p.amount !== undefined) head.appendChild(el("span", "chip", "$" + p.amount));
+    head.appendChild(el("span", "muted", p.label + (p.date ? " · post " + p.date.slice(0, 10) : "") + " · logged " + (p.updated_at || "").slice(0, 10)));
     const link = el("a", null, "Open post ↗");
     link.href = p.url;
     link.target = "_blank";
@@ -231,12 +239,22 @@
     note.maxLength = 500;
     note.placeholder = "what happened? (optional note)";
     note.setAttribute("aria-label", "Note for " + p.author);
+    const amount = document.createElement("input");
+    amount.type = "number";
+    amount.min = "0";
+    amount.step = "0.01";
+    amount.placeholder = "amount $ (pilot/paid)";
+    amount.className = "amount";
+    amount.setAttribute("aria-label", "Amount received from " + p.author);
+    if (p.amount !== null && p.amount !== undefined) amount.value = p.amount;
     const save = el("button", null, "Save");
     save.type = "button";
     save.addEventListener("click", async () => {
       save.disabled = true;
       try {
-        const rec = await api("/api/prospect", { id: p.id, status: sel.value, note: note.value });
+        const payload = { id: p.id, status: sel.value, note: note.value };
+        if (amount.value.trim() !== "") payload.amount = Number(amount.value);
+        const rec = await api("/api/prospect", payload);
         msg(rec.author + " -> " + rec.status, "ok");
         await refresh();
       } catch (e) {
@@ -246,7 +264,25 @@
     });
     actions.appendChild(sel);
     actions.appendChild(note);
+    actions.appendChild(amount);
     actions.appendChild(save);
+    if (!p.reviewed) {
+      const rev = el("button", "ghost", "Mark reviewed");
+      rev.type = "button";
+      rev.title = "Confirm you read and edited this draft before sending it yourself. Nothing is sent.";
+      rev.addEventListener("click", async () => {
+        rev.disabled = true;
+        try {
+          await api("/api/review", { id: p.id });
+          msg(p.author + ": draft marked reviewed. Nothing was sent.", "ok");
+          await refresh();
+        } catch (e) {
+          msg("Could not mark reviewed: " + e.message, "bad");
+          rev.disabled = false;
+        }
+      });
+      actions.appendChild(rev);
+    }
     card.appendChild(actions);
 
     const d1 = document.createElement("details");
@@ -272,7 +308,7 @@
     card.appendChild(copy);
 
     if (p.history && p.history.length) {
-      const h = el("p", "card-history", "History: " + p.history.map((x) => (x.ts || "").slice(0, 10) + " " + x.status + (x.note ? " (" + x.note + ")" : "")).join(" · "));
+      const h = el("p", "card-history", "History: " + p.history.map((x) => (x.ts || "").slice(0, 10) + " " + x.status + (x.amount !== null && x.amount !== undefined ? " $" + x.amount : "") + (x.note ? " (" + x.note + ")" : "")).join(" · "));
       card.appendChild(h);
     }
     return card;

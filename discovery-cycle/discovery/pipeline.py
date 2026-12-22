@@ -7,7 +7,7 @@ evidence or the customer pipeline.
 import os
 from datetime import datetime, timezone
 
-from . import builder, dashboard, hunter, inventor, prospects, store, validator
+from . import builder, competitors, dashboard, founder, hunter, inventor, prospects, store, validator
 from .themes import THEMES
 
 
@@ -38,7 +38,7 @@ def build_theme(base_dir, state, theme, sol=None, save=True, run_id=None):
         raise ValueError("theme %s has not been scanned yet; run the cycle first" % theme["id"])
     if op["latest"]["verdict"] == "rejected":
         raise ValueError("theme %s is rejected (%d/100); pick a validated or promising theme" % (theme["id"], op["latest"]["score"]))
-    sol = sol or inventor.invent(theme, op["latest"])
+    sol = sol or inventor.invent(theme, op["latest"], fit=op.get("fit"), competition=op.get("competition"))
     recs = prospects.by_theme(state, theme["id"])
     out_path, files = builder.build_package(theme, op, sol, os.path.join(base_dir, "build"), prospects=recs)
     rel = os.path.relpath(out_path, base_dir)
@@ -69,23 +69,39 @@ def run_cycle(base_dir, themes=None, days=180, build=True, log=None, hunt_fn=Non
     for err in stats["errors"][:5]:
         log("  fetch error: %s %s (%s): %s" % (err["theme"], err["kind"], err["query"], err["error"]))
 
-    # 2. Validator, 2b. Customer Finder, 3. Inventor
+    # 2. Validator, 2b. Competitor check + founder fit, 2c. Customer Finder, 3. Inventor
     verdicts = {}
     new_signals = 0
     prospects_new = 0
     solutions = {}
+    # Live competitor reviews only on real runs; a custom hunt_fn means an offline/test run.
+    live_competitors = hunt_fn is None
     for t in themes:
         prev = (state["opportunities"].get(t["id"]) or {}).get("evidence", [])
         evidence, new_count = store.merged_evidence(prev, signals_by_theme.get(t["id"], []))
         val = validator.evaluate(evidence, t)
         val["form"] = t.get("form", "")
         new_signals += new_count
-        store.merge_theme(state, t, evidence, val, run_id, started)
+        fit = founder.score(t["id"])
+        comp = None
+        if val["verdict"] != "rejected":
+            reviews = []
+            if live_competitors:
+                try:
+                    reviews = competitors.live_reviews(t)
+                except Exception as e:  # noqa: BLE001 - competitor reviews are best-effort
+                    log("      competitor reviews unavailable: %s" % e)
+            comp = competitors.check(t, evidence, reviews)
+        store.merge_theme(state, t, evidence, val, run_id, started, competition=comp, fit=fit)
         verdicts[t["id"]] = val["verdict"]
         log("  %-24s %-9s %3d/100  pain=%d change=%d  (+%d new)" % (
             t["label"], val["verdict"], val["score"], val["counts"]["pain"], val["counts"]["change"], new_count))
+        q = val.get("quality") or {}
+        log("      quality: %s; %s; %s  | founder fit %d/100%s" % (
+            q.get("freshness", "?"), q.get("repetition", "?"), q.get("buying", "?"), fit["score"],
+            ("  | competitors: %d (%s), gap %d/100" % (comp["product_count"], comp["saturation"], comp["gap_score"])) if comp else ""))
         if val["verdict"] in ("validated", "promising"):
-            solutions[t["id"]] = inventor.invent(t, val)
+            solutions[t["id"]] = inventor.invent(t, val, fit=fit, competition=comp)
             added, _ = prospects.sync(state, t, evidence, solutions[t["id"]], started)
             prospects_new += added
             log("      prospects: +%d new, %d total for this theme" % (added, sum(1 for p in state["prospects"].values() if p.get("theme_id") == t["id"])))

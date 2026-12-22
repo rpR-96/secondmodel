@@ -46,10 +46,13 @@ def _run_text(run):
 
 def public_prospect(p):
     keys = ("id", "author", "theme_id", "label", "title", "url", "quote", "intent", "tier",
-            "reasons", "status", "updated_at", "draft", "offer_message")
+            "reasons", "status", "updated_at", "draft", "offer_message", "amount", "reviewed_at",
+            "date")
     out = {k: p.get(k) for k in keys}
     out["reasons"] = list(p.get("reasons") or [])
-    out["history"] = [{"ts": h.get("ts"), "status": h.get("status"), "note": h.get("note", "")}
+    out["reviewed"] = prospects.is_reviewed(p)
+    out["history"] = [{"ts": h.get("ts"), "status": h.get("status"), "note": h.get("note", ""),
+                       "amount": h.get("amount")}
                       for h in (p.get("history") or [])[-3:]]
     return out
 
@@ -64,9 +67,18 @@ def state_payload(state):
         recs = [p for p in table.values() if p.get("theme_id") == tid]
         built = (state.get("built") or {}).get(tid) or {}
         counts = v.get("counts") or {}
+        q = v.get("quality") or {}
+        fit = o.get("fit") or {}
+        comp = o.get("competition") or {}
         ops.append({
             "theme_id": tid, "label": o["label"], "name": inventor.NAME_SEEDS.get(tid, o["label"]),
             "verdict": v["verdict"], "score": v["score"], "pain": counts.get("pain", 0), "change": counts.get("change", 0),
+            "priority": dashboard.priority_of(o),
+            "fit": fit.get("score"),
+            "gap": comp.get("gap_score"),
+            "saturation": comp.get("saturation"),
+            "proof": prospects.proof(state, tid)["level_label"],
+            "quality": {"freshness": q.get("freshness"), "repetition": q.get("repetition"), "buying": q.get("buying")} if q else None,
             "prospects": len(recs),
             "hot": sum(1 for p in recs if p.get("tier") == "hot" and p.get("status") in ("new", "queued")),
             "built": (built["dir"] + "/") if built.get("dir") else None,
@@ -86,7 +98,11 @@ def state_payload(state):
             {"label": "prospects", "value": c["total"]}, {"label": "hot untouched", "value": c["hot"]},
             {"label": "contacted", "value": c["contacted"]}, {"label": "replied+", "value": c["replied"]},
             {"label": "pilot", "value": c["pilot"]}, {"label": "paid", "value": c["paid"]},
+            {"label": "pilot cash $", "value": "%.2f" % c["pilot_cash"]},
+            {"label": "MRR $", "value": "%.2f" % c["mrr"]},
         ],
+        "proof": prospects.proof(state),
+        "outreach_budget": prospects.outreach_budget(state),
         "status_counts": [{"id": s, "label": label, "count": c["by_status"].get(s, 0)}
                           for s, label in prospects.STATUSES],
         "run_meta": _run_text(dashboard.last_run(state)),
@@ -195,6 +211,8 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return self._run(base, body)
         if path == "/api/prospect":
             return self._prospect(base, body)
+        if path == "/api/review":
+            return self._review(base, body)
         if path == "/api/build":
             return self._build(base, body)
         return 404, {"error": "not found"}
@@ -225,6 +243,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         pid = body.get("id")
         status = body.get("status")
         note = body.get("note", "")
+        amount = body.get("amount")
         if not isinstance(pid, str) or not pid or len(pid) > 120:
             return 400, {"error": "id must be a prospect id string"}
         if not isinstance(status, str) or status not in prospects.STATUS_IDS:
@@ -234,11 +253,36 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         note = note.strip()
         if len(note) > MAX_NOTE:
             return 400, {"error": "note is longer than %d characters" % MAX_NOTE}
+        if amount is not None and not isinstance(amount, (int, float, str)):
+            return 400, {"error": "amount must be a number"}
+        with self.server.lock:
+            path = pipeline.state_path(base)
+            state = store.load(path)
+            if body.get("review") is True:
+                try:
+                    prospects.mark_reviewed(state, pid)
+                except KeyError:
+                    return 404, {"error": "no prospect with that id; the pipeline changed, reload the page"}
+            try:
+                rec = prospects.set_status(state, pid, status, note, amount=amount)
+            except KeyError:
+                return 404, {"error": "no prospect with that id; the pipeline changed, reload the page"}
+            except ValueError as e:
+                return 400, {"error": str(e)}
+            store.save(path, state)
+            pipeline.write_outputs(base, state)
+        return 200, public_prospect(rec)
+
+    def _review(self, base, body):
+        """Mark a draft as human-reviewed (records who/when; never sends anything)."""
+        pid = body.get("id")
+        if not isinstance(pid, str) or not pid or len(pid) > 120:
+            return 400, {"error": "id must be a prospect id string"}
         with self.server.lock:
             path = pipeline.state_path(base)
             state = store.load(path)
             try:
-                rec = prospects.set_status(state, pid, status, note)
+                rec = prospects.mark_reviewed(state, pid)
             except KeyError:
                 return 404, {"error": "no prospect with that id; the pipeline changed, reload the page"}
             store.save(path, state)

@@ -89,6 +89,13 @@ class ProspectTests(unittest.TestCase):
             prospects.set_status(state, pid, "banana")
         with self.assertRaises(KeyError):
             prospects.set_status(state, "p:nope:00000000", "contacted")
+        # outreach safeguard: an unreviewed draft cannot be marked contacted
+        with self.assertRaises(ValueError) as cm:
+            prospects.set_status(state, pid, "contacted", "left voicemail")
+        self.assertIn("has not been reviewed", str(cm.exception))
+        self.assertFalse(prospects.is_reviewed(state["prospects"][pid]))
+        prospects.mark_reviewed(state, pid)
+        self.assertTrue(prospects.is_reviewed(state["prospects"][pid]))
         rec = prospects.set_status(state, pid, "contacted", "  left voicemail  ")
         self.assertEqual(rec["status"], "contacted")
         self.assertEqual(rec["history"][-1]["note"], "left voicemail")
@@ -100,6 +107,54 @@ class ProspectTests(unittest.TestCase):
         acts = prospects.next_actions(state)
         self.assertTrue(acts)
         self.assertTrue(all(a["action"] for a in acts))
+
+    def test_review_invalidation_daily_limit_and_revenue_proof(self):
+        state = store.new_state()
+        t = _theme()
+        ev = [_sig(i, text="we waste hours on widget paperwork and pay a vendor every month") for i in range(1, 8)]
+        added, _ = prospects.sync(state, t, ev)
+        self.assertEqual(added, 7)
+        # editing the draft after review invalidates the review
+        pid = next(iter(state["prospects"]))
+        prospects.mark_reviewed(state, pid)
+        self.assertTrue(prospects.is_reviewed(state["prospects"][pid]))
+        state["prospects"][pid]["draft"] = state["prospects"][pid]["draft"] + " edited"
+        self.assertFalse(prospects.is_reviewed(state["prospects"][pid]))
+        with self.assertRaises(ValueError):
+            prospects.set_status(state, pid, "queued")
+        # daily first-contact limit
+        for r in state["prospects"].values():
+            prospects.mark_reviewed(state, r["id"])
+        for r in list(state["prospects"].values()):
+            prospects.set_status(state, r["id"], "contacted", ts="2026-12-22T09:00:00Z")
+            if prospects._contacts_on(state, "2026-12-22") >= prospects.DAILY_CONTACT_LIMIT:
+                break
+        self.assertEqual(prospects._contacts_on(state, "2026-12-22"), prospects.DAILY_CONTACT_LIMIT)
+        left = next(r["id"] for r in state["prospects"].values() if r["status"] == "new")
+        with self.assertRaises(ValueError) as cm:
+            prospects.set_status(state, left, "contacted", ts="2026-12-22T10:00:00Z")
+        self.assertIn("daily outreach limit", str(cm.exception))
+        # the next UTC day has a fresh budget
+        rec = prospects.set_status(state, left, "contacted", ts="2026-12-23T00:00:01Z")
+        self.assertEqual(rec["status"], "contacted")
+        # money is only recorded on pilot/paid, and becomes the customer proof
+        with self.assertRaises(ValueError):
+            prospects.set_status(state, left, "contacted", amount=50)
+        with self.assertRaises(ValueError):
+            prospects.set_status(state, left, "pilot", amount="not-a-number")
+        with self.assertRaises(ValueError):
+            prospects.set_status(state, left, "pilot", amount=-5)
+        self.assertEqual(prospects.proof(state)["level"], 0)
+        prospects.set_status(state, left, "pilot", amount="250.5")
+        p = prospects.proof(state)
+        self.assertEqual((p["level"], p["level_label"], p["pilot_cash"], p["collected"]), (3, "paid pilot", 250.5, 250.5))
+        prospects.set_status(state, left, "paid", amount=40)
+        p = prospects.proof(state, t["id"])
+        self.assertEqual((p["level"], p["level_label"], p["pilot_cash"], p["mrr"], p["paid"]), (4, "paying customer", 0.0, 40.0, 1))
+        c = prospects.counts(state)
+        self.assertEqual((c["pilot_cash"], c["mrr"], c["collected"], c["proof_level"]), (0.0, 40.0, 40.0, 4))
+        budget = prospects.outreach_budget(state, now=prospects.datetime(2026, 12, 22, 12, 0, tzinfo=prospects.timezone.utc))
+        self.assertEqual((budget["daily_limit"], budget["used_today"], budget["remaining"]), (5, 5, 0))
 
     def test_next_actions_leads_with_untouched_hot(self):
         state = store.new_state()
@@ -154,7 +209,8 @@ class ReplTests(unittest.TestCase):
     def test_scripted_session_marks_and_quits(self):
         with tempfile.TemporaryDirectory() as d:
             _seed(d)
-            lines = ["status", "prospects", "bogus", "mark 1 banana", "mark 1 contacted left vm", "mark 999 contacted",
+            lines = ["status", "prospects", "bogus", "mark 1 banana", "mark 1 contacted left vm", "review 1",
+                     "mark 1 contacted left vm", "mark 1 pilot amount=99 won the pilot", "mark 999 contacted",
                      "show 1", "next", "help", "quit"]
             it = iter(lines)
             out = []
@@ -174,14 +230,26 @@ class ReplTests(unittest.TestCase):
             self.assertIn("prospects 3", text)
             self.assertIn("unknown command 'bogus'", text)
             self.assertIn("unknown status", text)
+            self.assertIn("has not been reviewed", text)
+            self.assertIn("draft marked reviewed. Nothing was sent.", text)
             self.assertIn("-> contacted", text)
+            self.assertIn("$99.0", text)
+            self.assertIn("review: not reviewed", text)
             self.assertIn("no prospect matches", text)
             self.assertIn("--- first message ---", text)
+            self.assertIn("review <id|#>", text)
             st = store.load(os.path.join(d, "data", "state.json"))
-            touched = [p for p in st["prospects"].values() if p["status"] == "contacted"]
+            touched = [p for p in st["prospects"].values() if p["status"] == "pilot"]
             self.assertEqual(len(touched), 1)
-            self.assertEqual(touched[0]["author"], "user2")
-            self.assertEqual(touched[0]["history"][-1]["note"], "left vm")
+            self.assertEqual(touched[0]["author"], "user4")
+            self.assertEqual(touched[0]["amount"], 99.0)
+            self.assertEqual(touched[0]["history"][-1]["note"], "won the pilot")
+            contacted = [p for p in st["prospects"].values() if p["status"] == "contacted"]
+            self.assertEqual(len(contacted), 1)
+            self.assertEqual(contacted[0]["author"], "user2")
+            self.assertTrue(prospects.is_reviewed(contacted[0]))
+            self.assertEqual(contacted[0]["history"][-1]["note"], "left vm")
+            self.assertEqual(prospects.proof(st)["pilot_cash"], 99.0)
 
     def test_eof_exits_cleanly(self):
         with tempfile.TemporaryDirectory() as d:
@@ -238,11 +306,20 @@ class ServerTests(unittest.TestCase):
         op = next(o for o in st["opportunities"] if o["theme_id"] == "manual_data")
         self.assertEqual((op["verdict"], op["prospects"]), ("validated", 3))
         self.assertEqual(op["built"], "build/manual-data/")
+        # founder fit, competitive gap, priority, evidence quality and customer proof travel with each opportunity
+        self.assertIsInstance(op["fit"], int)
+        self.assertIsInstance(op["gap"], int)
+        self.assertEqual(op["priority"], round(0.5 * op["score"] + 0.3 * op["fit"] + 0.2 * op["gap"]))
+        self.assertEqual(op["proof"], "no customer proof")
+        self.assertTrue(op["quality"] and "freshness" in op["quality"])
+        self.assertEqual(st["proof"]["level"], 0)
+        self.assertEqual((st["outreach_budget"]["daily_limit"], st["outreach_budget"]["used_today"]), (5, 0))
+        self.assertFalse(st["prospects"][0]["reviewed"])
         self.assertEqual(st["themes"][0].keys(), {"id", "label"})
         self.assertEqual([t["label"] for t in st["tiles"]],
                          ["themes", "validated", "promising", "rejected", "signals", "new this run"])
         self.assertEqual([t["label"] for t in st["crm_tiles"]],
-                         ["prospects", "hot untouched", "contacted", "replied+", "pilot", "paid"])
+                         ["prospects", "hot untouched", "contacted", "replied+", "pilot", "paid", "pilot cash $", "MRR $"])
         self.assertEqual(sum(s["count"] for s in st["status_counts"]), 3)
         self.assertIn("contacted", [s["id"] for s in st["status_counts"]])
         page = self.req("GET", "/")[2].decode("utf-8")
@@ -251,22 +328,53 @@ class ServerTests(unittest.TestCase):
             self.assertIn('id="panel-%s"' % tab, page)
         self.assertEqual(page.count('role="tab"'), 5)
         self.assertEqual(page.count('role="tabpanel"'), 5)
+        self.assertIn('id="crm-proof"', page)
+        self.assertIn("/api/review", self.req("GET", "/console.js")[2].decode("utf-8"))
         self.assertEqual(self.req("GET", "/nope")[0], 404)
         self.assertEqual(self.req("GET", "/api/run")[0], 404)
 
     def test_prospect_post_roundtrip_and_validation(self):
         st = json.loads(self.req("GET", "/api/state")[2])
         p = st["prospects"][0]
+        # an unreviewed draft cannot be marked contacted over the API either
+        status, _, body = self.req("POST", "/api/prospect", {"id": p["id"], "status": "contacted", "note": "emailed via HN DM"})
+        self.assertEqual(status, 400)
+        self.assertIn("has not been reviewed", json.loads(body)["error"])
+        self.assertEqual(self.req("POST", "/api/review", {"id": p["id"]})[0], 200)
+        self.assertEqual(self.req("POST", "/api/review", {"id": "p:nope:00000000"})[0], 404)
+        self.assertEqual(self.req("POST", "/api/review", {"id": 7})[0], 400)
         status, _, body = self.req("POST", "/api/prospect", {"id": p["id"], "status": "contacted", "note": "emailed via HN DM"})
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["status"], "contacted")
+        self.assertTrue(json.loads(body)["reviewed"])
         self.assertEqual(json.loads(body)["history"][-1]["note"], "emailed via HN DM")
+        # review can ride along in the same POST as a status change
+        p2 = st["prospects"][1]
+        status, _, body = self.req("POST", "/api/prospect", {"id": p2["id"], "status": "queued", "review": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["reviewed"])
         saved = store.load(os.path.join(self.base, "data", "state.json"))
         rec = saved["prospects"][p["id"]]
         self.assertEqual(rec["status"], "contacted")
         self.assertEqual(rec["history"][-1]["note"], "emailed via HN DM")
+        # logging a paid pilot records the money and raises the customer proof
+        status, _, body = self.req("POST", "/api/prospect", {"id": p["id"], "status": "pilot", "note": "paid pilot", "amount": 199})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["amount"], 199.0)
+        st2 = json.loads(self.req("GET", "/api/state")[2])
+        self.assertEqual((st2["proof"]["level"], st2["proof"]["level_label"], st2["proof"]["pilot_cash"]), (3, "paid pilot", 199.0))
+        self.assertEqual(st2["opportunities"][0]["proof"], "paid pilot")
+        self.assertEqual(st2["outreach_budget"]["used_today"], 1)
         with open(os.path.join(self.base, "output", "latest_report.md"), encoding="utf-8") as fh:
-            self.assertIn("contacted 1", fh.read())
+            report = fh.read()
+        self.assertIn("contacted 1", report)
+        self.assertIn("paid pilot 1 ($199.00)", report)
+        self.assertIn("Outreach safeguards", report)
+        with open(os.path.join(self.base, "output", "dashboard.html"), encoding="utf-8") as fh:
+            dash = fh.read()
+        self.assertIn("pilot cash $", dash)
+        self.assertIn("paid pilot", dash)
+        self.assertIn("Outreach safeguards", dash)
 
         self.assertEqual(self.req("POST", "/api/prospect", {"id": p["id"], "status": "banana"})[0], 400)
         self.assertEqual(self.req("POST", "/api/prospect", {"id": "p:nope:00000000", "status": "paid"})[0], 404)
@@ -274,6 +382,10 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/prospect", {"id": p["id"], "status": "paid", "note": 5})[0], 400)
         self.assertEqual(self.req("POST", "/api/prospect", {"status": "paid"})[0], 400)
         self.assertEqual(self.req("POST", "/api/prospect", {"id": 7, "status": "paid"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/prospect", {"id": p["id"], "status": "pilot", "amount": [5]})[0], 400)
+        self.assertEqual(self.req("POST", "/api/prospect", {"id": p["id"], "status": "pilot", "amount": "abc"})[0], 400)
+        self.assertEqual(self.req("POST", "/api/prospect", {"id": p["id"], "status": "contacted", "amount": 10})[0], 400)
+        self.assertEqual(self.req("POST", "/api/prospect", {"id": p["id"], "status": "pilot", "amount": True})[0], 400)
 
     def test_malformed_posts_are_refused(self):
         self.assertEqual(self.req("POST", "/api/prospect", raw=b"{not json")[0], 400)

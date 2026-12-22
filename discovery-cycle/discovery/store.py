@@ -71,8 +71,8 @@ def merged_evidence(existing, signals):
     return ordered[:MAX_EVIDENCE_PER_THEME], new_count
 
 
-def merge_theme(state, theme, evidence, validation, run_id, ts):
-    """Store this run's evidence snapshot + verdict for one theme."""
+def merge_theme(state, theme, evidence, validation, run_id, ts, competition=None, fit=None):
+    """Store this run's evidence snapshot + verdict (and optional competitor check / founder fit)."""
     tid = theme["id"]
     op = state["opportunities"].get(tid)
     if op is None:
@@ -82,6 +82,10 @@ def merge_theme(state, theme, evidence, validation, run_id, ts):
     op["label"] = theme["label"]
     op["latest"] = validation
     op["last_seen"] = ts
+    if competition is not None:
+        op["competition"] = competition
+    if fit is not None:
+        op["fit"] = fit
     op["history"].append({"run": run_id, "ts": ts, "score": validation["score"], "verdict": validation["verdict"]})
     op["history"] = op["history"][-MAX_OPPORTUNITY_HISTORY:]
 

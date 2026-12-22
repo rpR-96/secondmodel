@@ -8,10 +8,17 @@ operator actually did (sent, replied, call, pilot, paid).
 
 Nothing here sends anything. Status changes are reported by the operator and
 recorded with a timestamp and note.
+
+Outreach safeguards (human-in-the-loop):
+- A draft must be marked reviewed (mark_reviewed) before it can be moved to
+  "queued" or "contacted". Editing the draft invalidates the review.
+- At most DAILY_CONTACT_LIMIT first contacts can be logged per UTC day.
+- Nothing is ever sent, queued or posted by this module.
 """
 import hashlib
+from datetime import datetime, timezone
 
-from . import vocab
+from . import validator, vocab
 
 # Ordered pipeline. "new" is assigned by the finder; everything else is set by
 # the operator when they actually did or heard something.
@@ -29,6 +36,11 @@ STATUSES = [
 STATUS_IDS = [s for s, _ in STATUSES]
 CONTACTED_STATUSES = ("contacted", "replied", "call", "pilot", "paid", "no_reply", "lost")
 PAYING_STATUSES = ("pilot", "paid")
+GATED_STATUSES = ("queued", "contacted")   # a human must review the draft first
+DAILY_CONTACT_LIMIT = 5                    # first contacts logged per UTC day
+STALE_PENALTY = 30                         # intent points removed for a post older than validator.RECENT_DAYS
+STALE_LEAD_DAYS = 365                      # posts older than this are evidence, never a new outreach lead
+PROOF_LEVELS = {"paid": 4, "pilot": 3, "call": 2, "replied": 1}
 MAX_PROSPECTS = 400
 MAX_HISTORY = 50
 
@@ -46,15 +58,23 @@ def _matches(pattern, text):
 
 
 def score_intent(item):
-    """Buying-intent score 0-100 for one evidence item. Returns (score, tier, reasons)."""
+    """Buying-intent score 0-100 for one evidence item. Returns (score, tier, reasons).
+
+    Explicit buying intent (would pay, hire, quote, budget) outweighs general
+    discussion that merely mentions tools, software or prices.
+    """
     blob = (item.get("title") or "") + " " + (item.get("text") or "")
     blob = blob.lower()
     pts = 0
     reasons = []
-    money = _matches(vocab.WTP_TERMS, blob)
-    if money:
-        pts += 25
-        reasons.append("money language: " + ", ".join(money[:3]))
+    strong = _matches(vocab.STRONG_WTP_TERMS, blob)
+    if strong:
+        pts += 30
+        reasons.append("buying-intent language: " + ", ".join(strong[:3]))
+    weak = _matches(vocab.WEAK_WTP_TERMS, blob)
+    if weak:
+        pts += 10
+        reasons.append("mentions software/services (general discussion): " + ", ".join(weak[:3]))
     ask = _matches(vocab.GAP_TERMS, blob)
     if ask:
         pts += 25
@@ -70,12 +90,30 @@ def score_intent(item):
         pts += 10
         reasons.append("posted recently")
     score = min(100, pts)
+    # An old thread can still name a real need, but the person is a much colder lead.
+    age = validator.age_days(item)
+    if age is not None and age > validator.RECENT_DAYS:
+        score = max(0, score - STALE_PENALTY)
+        reasons.append("posted in %s - old thread, check the person is still active" % str(item.get("date") or "")[:4])
     return score, tier_for(score), reasons
 
 
 def _is_person(item):
     """Only named people on HN can be prospects; outlets and anonymous items cannot."""
     return item.get("source") in ("hn_story", "hn_comment") and bool((item.get("author") or "").strip())
+
+
+def _lead_too_old(rec):
+    """True when the post is dated more than STALE_LEAD_DAYS ago (undated posts are kept)."""
+    age = validator.age_days(rec)
+    return age is not None and age > STALE_LEAD_DAYS
+
+
+def _prune_stale(table):
+    """Drop auto-created leads whose thread is too old to reply to. Touched records are kept."""
+    for pid in [pid for pid, rec in table.items()
+                if rec.get("status") == "new" and not rec.get("reviewed_at") and _lead_too_old(rec)]:
+        del table[pid]
 
 
 def prospect_id(theme_id, item):
@@ -129,7 +167,7 @@ def sync(state, theme, evidence, solution=None, ts=None, you="me"):
         mid = solution["pricing"][1] if len(solution.get("pricing", [])) > 1 else (solution.get("pricing") or [{}])[0]
         offer = {"product": solution.get("name"), "price": mid.get("price")}
     for item in evidence or []:
-        if not _is_person(item):
+        if not _is_person(item) or _lead_too_old(item):
             continue
         intent, tier, reasons = score_intent(item)
         if tier == "cold" and item.get("type") != "pain":
@@ -154,6 +192,7 @@ def sync(state, theme, evidence, solution=None, ts=None, you="me"):
         if offer:
             rec["offer"] = offer
         _refresh_text(rec, you)
+    _prune_stale(table)
     _cap(table)
     return added, updated
 
@@ -170,8 +209,71 @@ def _cap(table):
         table[rec["id"]] = rec
 
 
-def set_status(state, pid, status, note="", ts=None):
-    """Record what the operator did or heard. Validates status; appends history."""
+def draft_hash(rec):
+    """Hash of the draft text the human is asked to review."""
+    return hashlib.sha1(str(rec.get("draft") or "").encode("utf-8")).hexdigest()
+
+
+def is_reviewed(rec):
+    """True only if a human reviewed the current draft text (an edit invalidates it)."""
+    return bool(rec.get("reviewed_at")) and rec.get("reviewed_hash") == draft_hash(rec)
+
+
+def mark_reviewed(state, pid, ts=None):
+    """Record that a human read and approved the current draft. Does not send anything."""
+    from .store import now_iso
+
+    rec = state.get("prospects", {}).get(pid)
+    if rec is None:
+        raise KeyError("no prospect %s" % pid)
+    rec["reviewed_at"] = ts or now_iso()
+    rec["reviewed_hash"] = draft_hash(rec)
+    rec["updated_at"] = rec["reviewed_at"]
+    return rec
+
+
+def _day(ts):
+    """UTC date (YYYY-MM-DD) of an ISO timestamp, or None."""
+    try:
+        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return d.astimezone(timezone.utc).strftime("%Y-%m-%d")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _contacts_on(state, day):
+    """Number of first contacts recorded on a UTC day (from prospect history)."""
+    n = 0
+    for r in state.get("prospects", {}).values():
+        for h in r.get("history") or []:
+            if h.get("status") == "contacted" and _day(h.get("ts")) == day:
+                n += 1
+    return n
+
+
+def _clean_amount(amount):
+    if amount is None or amount == "":
+        return None
+    if isinstance(amount, bool):
+        raise ValueError("amount must be a number (e.g. 99 or 250.50)")
+    try:
+        val = float(amount)
+    except (TypeError, ValueError):
+        raise ValueError("amount must be a number (e.g. 99 or 250.50)")
+    if val != val or val < 0 or val > 1_000_000:  # NaN or out of range
+        raise ValueError("amount must be between 0 and 1,000,000")
+    return round(val, 2)
+
+
+def set_status(state, pid, status, note="", ts=None, amount=None):
+    """Record what the operator did or heard. Validates status; appends history.
+
+    Safeguards: moving a prospect to "queued" or "contacted" requires a reviewed
+    draft (is_reviewed); more than DAILY_CONTACT_LIMIT first contacts on one UTC
+    day is refused. An optional amount (pilot or paid only) records the money.
+    """
     from .store import now_iso
 
     if status not in STATUS_IDS:
@@ -180,9 +282,22 @@ def set_status(state, pid, status, note="", ts=None):
     if rec is None:
         raise KeyError("no prospect %s" % pid)
     ts = ts or now_iso()
+    val = _clean_amount(amount)
+    if val is not None and status not in PAYING_STATUSES:
+        raise ValueError("an amount can only be recorded with status 'pilot' or 'paid'")
+    if status in GATED_STATUSES and not is_reviewed(rec):
+        raise ValueError("draft for %s has not been reviewed (or changed since review); review it before marking it %s" % (rec.get("author"), status))
+    if status == "contacted" and rec.get("status") != "contacted":
+        used = _contacts_on(state, _day(ts))
+        if used >= DAILY_CONTACT_LIMIT:
+            raise ValueError("daily outreach limit reached: %d first contacts already logged for %s; wait until tomorrow" % (used, _day(ts)))
     rec["status"] = status
     rec["updated_at"] = ts
-    rec.setdefault("history", []).append({"ts": ts, "status": status, "note": (note or "").strip()})
+    entry = {"ts": ts, "status": status, "note": (note or "").strip()}
+    if val is not None:
+        entry["amount"] = val
+        rec["amount"] = val
+    rec.setdefault("history", []).append(entry)
     rec["history"] = rec["history"][-MAX_HISTORY:]
     return rec
 
@@ -205,15 +320,64 @@ def counts(state):
     by_status = {s: 0 for s in STATUS_IDS}
     for r in recs:
         by_status[r.get("status", "new")] = by_status.get(r.get("status", "new"), 0) + 1
+    rev = proof(state)
     return {
         "total": len(recs),
         "hot": sum(1 for r in recs if r.get("tier") == "hot" and r.get("status") in ("new", "queued")),
         "contacted": sum(by_status.get(s, 0) for s in CONTACTED_STATUSES),
-        "replied": sum(by_status.get(s, 0) for s in ("replied", "call", "pilot", "paid")),
-        "call": sum(by_status.get(s, 0) for s in ("call", "pilot", "paid")),
-        "pilot": by_status.get("pilot", 0),
-        "paid": by_status.get("paid", 0),
+        "replied": rev["replies"],
+        "call": rev["calls"],
+        "pilot": rev["pilots"],
+        "paid": rev["paid"],
+        "pilot_cash": rev["pilot_cash"],
+        "mrr": rev["mrr"],
+        "collected": rev["collected"],
+        "proof_level": rev["level"],
         "by_status": by_status,
+    }
+
+
+def proof(state, theme_id=None):
+    """Revenue proof: real customer signals (replies, calls, pilots, money), not phrase counts.
+
+    Counts only current statuses. Pilot cash = amount recorded on 'pilot' prospects;
+    MRR = amount recorded on 'paid' (recurring) prospects; collected = both.
+    """
+    recs = [r for r in state.get("prospects", {}).values() if not theme_id or r.get("theme_id") == theme_id]
+    st = [r.get("status") for r in recs]
+    pilot_cash = round(sum(float(r.get("amount") or 0) for r in recs if r.get("status") == "pilot"), 2)
+    mrr = round(sum(float(r.get("amount") or 0) for r in recs if r.get("status") == "paid"), 2)
+    levels = [PROOF_LEVELS.get(s, 0) for s in st]
+    return {
+        "replies": sum(1 for s in st if s in ("replied", "call", "pilot", "paid")),
+        "calls": sum(1 for s in st if s in ("call", "pilot", "paid")),
+        "pilots": sum(1 for s in st if s == "pilot"),
+        "paid": sum(1 for s in st if s == "paid"),
+        "pilot_cash": pilot_cash,
+        "mrr": mrr,
+        "collected": round(pilot_cash + mrr, 2),
+        "level": max(levels) if levels else 0,
+        "level_label": {0: "no customer proof", 1: "replied", 2: "call booked", 3: "paid pilot", 4: "paying customer"}[max(levels) if levels else 0],
+    }
+
+
+def revenue(state):
+    return proof(state)
+
+
+def outreach_budget(state, now=None):
+    """Human-in-the-loop outreach budget for today (UTC)."""
+    now = now or datetime.now(timezone.utc)
+    day = now.strftime("%Y-%m-%d")
+    used = _contacts_on(state, day)
+    return {
+        "daily_limit": DAILY_CONTACT_LIMIT,
+        "used_today": used,
+        "remaining": max(0, DAILY_CONTACT_LIMIT - used),
+        "day": day,
+        "review_required": True,
+        "note": "Drafts are never sent automatically. A human reviews each draft, sends it personally, "
+                "and logs at most %d first contacts per day." % DAILY_CONTACT_LIMIT,
     }
 
 
@@ -247,11 +411,13 @@ def next_actions(state, limit=12):
             return 0.0
 
     actions = []
+    remaining = outreach_budget(state, now)["remaining"]
     for r in state.get("prospects", {}).values():
         st = r.get("status", "new")
         age = days_since(r.get("updated_at"))
         offer = (r.get("offer") or {}).get("price") or "your pilot price"
         product = (r.get("offer") or {}).get("product") or "the solution"
+        reviewed = is_reviewed(r)
         if st == "call":
             actions.append((90, r, "Send the pilot proposal (%s at %s)." % (product, offer)))
         elif st == "replied":
@@ -263,13 +429,23 @@ def next_actions(state, limit=12):
         elif st == "contacted" and age >= 3:
             actions.append((55, r, "Follow up once - contacted %.0f days ago, no reply logged." % age))
         elif st == "queued":
-            actions.append((50, r, "Send the drafted message now."))
+            if not reviewed:
+                actions.append((40, r, "Review and edit the draft, then send it yourself."))
+            elif remaining <= 0:
+                actions.append((20, r, "Daily contact limit reached - send this reviewed draft tomorrow."))
+            else:
+                actions.append((50, r, "Send the reviewed draft now (%d left today)." % remaining))
         elif st == "no_reply" and age >= 7:
             actions.append((30, r, "Try one different angle or close the lead."))
-        elif st == "new" and r.get("tier") == "hot":
-            actions.append((45, r, "Send the drafted first message (intent %d/100)." % r.get("intent", 0)))
-        elif st == "new" and r.get("tier") == "warm":
-            actions.append((25, r, "Send the drafted first message (intent %d/100)." % r.get("intent", 0)))
+        elif st == "new" and r.get("tier") in ("hot", "warm"):
+            hot = r.get("tier") == "hot"
+            intent = r.get("intent", 0)
+            if remaining <= 0 and reviewed:
+                actions.append((10, r, "Daily contact limit reached - send tomorrow (intent %d/100)." % intent))
+            elif reviewed:
+                actions.append(((45 if hot else 25), r, "Send today, then mark contacted (intent %d/100)." % intent))
+            else:
+                actions.append(((45 if hot else 25), r, "Review the draft, then send it yourself (intent %d/100)." % intent))
     actions.sort(key=lambda a: (a[0], a[1].get("intent", 0)), reverse=True)
     out = []
     for prio, r, text in actions[:limit]:

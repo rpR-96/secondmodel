@@ -12,7 +12,9 @@ HELP = """commands:
   prospects [theme]               list prospects (untouched first, then by intent)
   show <id|#>                     one prospect: quote, intent reasons, status history, draft
   draft <id|#>                    print the first message (and the offer for after a reply)
+  review <id|#>                  record that you read and edited the draft (needed before queued/contacted; editing the draft again invalidates it)
   mark <id|#> <status> [note]     record what you did: """ + " | ".join(prospects.STATUS_IDS) + """
+                                  add amount=99 for pilot/paid (money actually received); max """ + str(prospects.DAILY_CONTACT_LIMIT) + """ first contacts per day
   next                            prioritized next actions
   build <theme>                   build the package for a validated/promising theme
   themes                          list theme ids
@@ -24,7 +26,8 @@ def _theme(tid):
 
 
 def _print_prospect(p, out):
-    out("#%s  %s  intent %d/100 (%s)  [%s]  %s" % (p["id"].split(":")[-1], p.get("author"), p.get("intent", 0), p.get("tier"), p.get("status"), p.get("label")))
+    posted = "  posted %s" % str(p["date"])[:10] if p.get("date") else ""
+    out("#%s  %s  intent %d/100 (%s)  [%s]  %s%s" % (p["id"].split(":")[-1], p.get("author"), p.get("intent", 0), p.get("tier"), p.get("status"), p.get("label"), posted))
     out("   %s  %s" % (p.get("title") or "", p.get("url") or ""))
     out("   \"%s\"" % (p.get("quote") or "")[:200].replace("\n", " "))
     out("   why: " + ("; ".join(p.get("reasons") or []) or "weak signal"))
@@ -78,8 +81,10 @@ def run_repl(base_dir, days=180, input_fn=input, print_fn=print):
                         run["id"], run.get("finished_at", ""), run["stats"]["ok"], run["stats"]["tasks"], run["stats"]["signals"],
                         ", ".join("%s=%d" % kv for kv in run.get("verdicts", {}).items())))
                 c = prospects.counts(state)
-                out("prospects %d | hot untouched %d | contacted %d | replied+ %d | pilot %d | paid %d" % (
-                    c["total"], c["hot"], c["contacted"], c["replied"], c["pilot"], c["paid"]))
+                out("prospects %d | hot untouched %d | contacted %d | replied+ %d | pilot %d ($%.2f) | paid %d ($%.2f MRR)" % (
+                    c["total"], c["hot"], c["contacted"], c["replied"], c["pilot"], c["pilot_cash"], c["paid"], c["mrr"]))
+                out("customer proof: %s | today's first contacts: %d/%d" % (
+                    prospects.proof(state)["level_label"], prospects.outreach_budget(state)["used_today"], prospects.DAILY_CONTACT_LIMIT))
                 recs = [o for o in state.get("opportunities", {}).values() if o.get("latest")]
                 recs.sort(key=lambda o: (o["latest"]["verdict"] != "rejected", o["latest"]["score"]), reverse=True)
                 for o in recs[:5]:
@@ -93,7 +98,7 @@ def run_repl(base_dir, days=180, input_fn=input, print_fn=print):
                 for i, p in enumerate(listed[:20], 1):
                     out("[%d] %-3s %3d  %-10s %-16s %-22s %s" % (
                         i, p.get("tier"), p.get("intent", 0), p.get("status"), p.get("author"), p.get("theme_id"), p["id"].split(":")[-1]))
-            elif cmd in ("show", "draft", "mark"):
+            elif cmd in ("show", "draft", "mark", "review"):
                 parts = rest.split(None, 2)
                 if not parts:
                     out("usage: %s <id|#>" % cmd)
@@ -104,8 +109,10 @@ def run_repl(base_dir, days=180, input_fn=input, print_fn=print):
                     continue
                 if cmd == "show":
                     _print_prospect(p, out)
+                    out("   review: %s" % ("reviewed" if prospects.is_reviewed(p) else "not reviewed"))
                     for h in (p.get("history") or [])[-5:]:
-                        out("   %s  %-9s %s" % (h.get("ts", ""), h.get("status"), h.get("note", "")))
+                        out("   %s  %-9s %s%s" % (h.get("ts", ""), h.get("status"), h.get("note", ""),
+                                                  ("  $%s" % h["amount"]) if h.get("amount") is not None else ""))
                     out("--- first message ---")
                     out(p.get("draft") or "")
                     if p.get("offer_message"):
@@ -116,18 +123,32 @@ def run_repl(base_dir, days=180, input_fn=input, print_fn=print):
                     if p.get("offer_message"):
                         out("--- after a reply ---")
                         out(p["offer_message"])
+                elif cmd == "review":
+                    rec = prospects.mark_reviewed(state, p["id"])
+                    store.save(path, state)
+                    pipeline.write_outputs(base_dir, state)
+                    out("%s: draft marked reviewed. Nothing was sent." % rec.get("author"))
                 else:
                     if len(parts) < 2:
-                        out("usage: mark <id|#> <status> [note]")
+                        out("usage: mark <id|#> <status> [amount=99] [note]")
                         continue
+                    note = parts[2] if len(parts) > 2 else ""
+                    amount = None
+                    tokens = []
+                    for tok in note.split():
+                        if tok.lower().startswith("amount=") and amount is None:
+                            amount = tok.split("=", 1)[1]
+                        else:
+                            tokens.append(tok)
                     try:
-                        rec = prospects.set_status(state, p["id"], parts[1], parts[2] if len(parts) > 2 else "")
+                        rec = prospects.set_status(state, p["id"], parts[1], " ".join(tokens), amount=amount)
                     except ValueError as e:
                         out(str(e))
                         continue
                     store.save(path, state)
                     pipeline.write_outputs(base_dir, state)
-                    out("%s -> %s (%s)" % (rec.get("author"), rec["status"], rec.get("updated_at")))
+                    out("%s -> %s (%s)%s" % (rec.get("author"), rec["status"], rec.get("updated_at"),
+                                             ("  $%s" % rec["amount"]) if rec.get("amount") is not None else ""))
             elif cmd == "next":
                 acts = prospects.next_actions(state, 15)
                 if not acts:

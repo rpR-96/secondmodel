@@ -34,6 +34,9 @@ button.ghost { background:#fff; color:var(--accent); }
 .next li { margin:5px 0; font-size:.9rem; }
 .chip { display:inline-block; font-size:.7rem; font-weight:700; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-right:6px; text-transform:uppercase; letter-spacing:.03em; }
 .chip.hot { color:var(--ok); border-color:var(--ok); } .chip.warm { color:var(--warn); border-color:var(--warn); } .chip.cold { color:var(--muted); }
+.chip.rev-yes { color:var(--ok); border-color:var(--ok); } .chip.rev-no { color:var(--warn); border-color:var(--warn); }
+.notice { font-size:.86rem; color:#33475b; background:#fbfcfd; border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:0 0 10px; }
+input.amount { width:9.5rem; }
 .badge { display:inline-block; font-size:.7rem; font-weight:700; letter-spacing:.04em; padding:2px 8px; border-radius:999px; color:#fff; }
 .badge.validated { background:var(--ok); } .badge.promising { background:var(--warn); } .badge.rejected { background:var(--bad); }
 .status { display:inline-block; font-size:.72rem; font-weight:700; padding:2px 8px; border-radius:999px; background:#eef2f6; color:#33475b; }
