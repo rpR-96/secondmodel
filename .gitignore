@@ -3,3 +3,5 @@ __pycache__/
 data/
 .env
 secondmodel-mvp.zip
+discovery-cycle/build/
+discovery-cycle/output/

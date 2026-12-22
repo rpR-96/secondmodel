@@ -1,0 +1,250 @@
+"""Renders the cycle's two human-facing outputs: dashboard.html and latest_report.md."""
+import html
+import json
+import os
+
+from . import builder, inventor, validator
+
+VERDICT_RANK = {"validated": 3, "promising": 2, "rejected": 1}
+VERDICT_LABEL = {"validated": "VALIDATED", "promising": "PROMISING", "rejected": "REJECTED"}
+COMP_ORDER = ["recurrence", "severity", "willingness_to_pay", "momentum", "solvability", "gap"]
+COMP_MAX = {"recurrence": 25, "severity": 20, "willingness_to_pay": 20, "momentum": 15, "solvability": 10, "gap": 10}
+COMP_LABEL = {"recurrence": "Recurrence", "severity": "Severity", "willingness_to_pay": "Will to pay",
+              "momentum": "Momentum", "solvability": "Solvable", "gap": "Gap"}
+
+
+def _esc(s):
+    return html.escape(str(s or ""), quote=True)
+
+
+def ranked_opportunities(state):
+    ops = list(state.get("opportunities", {}).values())
+    return sorted(ops, key=lambda o: (VERDICT_RANK.get(o["latest"]["verdict"], 0), o["latest"]["score"]), reverse=True)
+
+
+def pick_top(state):
+    """Best non-rejected opportunity, or None."""
+    for op in ranked_opportunities(state):
+        if op["latest"]["verdict"] in ("validated", "promising"):
+            return op
+    return None
+
+
+def last_run(state):
+    runs = state.get("runs") or []
+    return runs[-1] if runs else None
+
+
+def _evidence_html(ev, limit=5):
+    rows = []
+    for e in validator.top_evidence(ev, limit):
+        rows.append(
+            '<li><span class="ev-meta">%s · %s · %s</span>'
+            '<a href="%s" rel="noopener noreferrer" target="_blank">%s</a>'
+            '<p>%s</p></li>' % (
+                _esc(e.get("source")), _esc((e.get("date") or "")[:10]), _esc(e.get("author") or "anon"),
+                _esc(e.get("url")), _esc((e.get("title") or "link")[:110]), _esc((e.get("text") or "")[:220]),
+            )
+        )
+    return '<ul class="ev">%s</ul>' % "".join(rows) if rows else '<p class="muted">No evidence yet.</p>'
+
+
+def _comp_bars(comps):
+    out = []
+    for k in COMP_ORDER:
+        v = comps.get(k, 0)
+        pct = int(round(100 * v / COMP_MAX[k]))
+        out.append('<div class="bar"><span class="bar-l">%s</span><span class="bar-t"><i style="width:%d%%"></i></span><b>%d/%d</b></div>'
+                   % (COMP_LABEL[k], pct, v, COMP_MAX[k]))
+    return '<div class="bars">%s</div>' % "".join(out)
+
+
+CSS = """
+:root { --bg:#f6f7f9; --card:#fff; --ink:#15202b; --muted:#5b6b7f; --line:#dfe5ec; --ok:#0e7a55; --warn:#8a5a00; --bad:#8f2424; --accent:#0f5cc0; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); line-height:1.45; }
+header { background:#0f1c2e; color:#eef3fa; padding:22px 24px; }
+header h1 { margin:0 0 4px; font-size:1.45rem; }
+header p { margin:0; color:#a9bbd2; font-size:.9rem; }
+main { max-width:980px; margin:0 auto; padding:18px 16px 48px; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px; margin:16px 0; }
+.tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+.tile b { display:block; font-size:1.5rem; }
+.tile span { color:var(--muted); font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin:14px 0; }
+h2 { font-size:1.05rem; margin:0 0 10px; }
+h3 { font-size:.98rem; margin:14px 0 6px; }
+.muted { color:var(--muted); }
+.top-grid { display:grid; grid-template-columns:1fr; gap:12px; }
+@media (min-width:760px) { .top-grid { grid-template-columns:1fr 1fr; } }
+.kv { margin:0; padding:0; list-style:none; }
+.kv li { padding:3px 0; }
+.verdict { display:inline-block; font-size:.72rem; font-weight:700; letter-spacing:.05em; padding:2px 8px; border-radius:999px; color:#fff; vertical-align:middle; }
+.verdict.validated { background:var(--ok); } .verdict.promising { background:var(--warn); } .verdict.rejected { background:var(--bad); }
+table { width:100%; border-collapse:collapse; font-size:.9rem; }
+th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--muted); font-weight:600; font-size:.78rem; text-transform:uppercase; letter-spacing:.03em; }
+td.num { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.op { border-top:1px solid var(--line); padding:14px 0; }
+.op:first-of-type { border-top:0; }
+.op-head { display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; }
+.op-head h3 { margin:0; font-size:1rem; }
+.bars { display:grid; gap:3px; margin:8px 0; max-width:420px; }
+.bar { display:grid; grid-template-columns:82px 1fr 44px; gap:6px; align-items:center; font-size:.76rem; color:var(--muted); }
+.bar-t { height:7px; background:#e8edf3; border-radius:4px; overflow:hidden; }
+.bar-t i { display:block; height:100%; background:var(--accent); }
+.bar b { text-align:right; font-weight:500; font-variant-numeric:tabular-nums; }
+.ev { list-style:none; padding:0; margin:6px 0 0; }
+.ev li { border-left:3px solid var(--line); padding:2px 0 2px 10px; margin:7px 0; }
+.ev-meta { display:block; color:var(--muted); font-size:.74rem; }
+.ev p { margin:2px 0 0; font-size:.86rem; color:#33475b; overflow-wrap:anywhere; }
+.ev a { font-size:.88rem; color:var(--accent); overflow-wrap:anywhere; }
+.missing { margin:6px 0 0; padding-left:18px; color:var(--warn); font-size:.84rem; }
+code { background:#eef2f6; padding:1px 5px; border-radius:4px; font-size:.85em; }
+a { color:var(--accent); }
+footer { color:var(--muted); font-size:.8rem; margin-top:18px; }
+"""
+
+
+def render_dashboard(state):
+    run = last_run(state)
+    ops = ranked_opportunities(state)
+    tops = [o for o in ops if o["latest"]["verdict"] != "rejected"]
+    picks = pick_top(state)
+    counts = {k: sum(1 for o in ops if o["latest"]["verdict"] == k) for k in VERDICT_RANK}
+
+    tiles = "".join('<div class="tile"><b>%s</b><span>%s</span></div>' % (_esc(v), _esc(k)) for k, v in [
+        ("themes", len(ops)), ("validated", counts["validated"]), ("promising", counts["promising"]),
+        ("rejected", counts["rejected"]), ("signals", run["stats"]["signals"] if run else 0),
+        ("new this run", run["new_signals"] if run else 0),
+    ])
+
+    top_html = ""
+    if picks:
+        sol = {"name": inventor.NAME_SEEDS.get(picks["theme_id"], picks["label"])}
+        try:
+            base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            built = (state.get("built") or {}).get(picks["theme_id"]) or {}
+            rel = built.get("dir") or os.path.join("build", builder.slug(picks["theme_id"]))
+            spec_path = os.path.join(base, rel, "solution.json")
+            if os.path.exists(spec_path):
+                with open(spec_path, "r", encoding="utf-8") as f:
+                    sol = json.load(f)
+        except Exception:  # noqa: BLE001 - dashboard must render even if a build file is unreadable
+            pass
+        tiers = "".join("<li><b>%s</b> — %s: %s</li>" % (_esc(t["name"]), _esc(t["price"]), _esc(t["includes"])) for t in sol.get("pricing", []))
+        feats = "".join("<li>%s</li>" % _esc(f) for f in sol.get("features", []))
+        top_html = ('<div class="top-grid"><div>'
+                    '<p><strong>%s</strong> <span class="verdict %s">%s %s/100</span></p>'
+                    '<p class="muted">%s</p>'
+                    '<p>%s</p>'
+                    '<p><strong>Target:</strong> %s</p>'
+                    '<p><strong>Form:</strong> %s</p>'
+                    '<p><strong>Why now:</strong> %s</p></div><div>'
+                    '<h3>MVP wedge &amp; features</h3><ul>%s</ul>'
+                    '<h3>Pricing</h3><ul>%s</ul>'
+                    '<h3>7-day experiment</h3><p>%s</p><p class="muted">%s</p>'
+                    '</div></div>') % (
+            _esc(sol.get("name")), picks["latest"]["verdict"], VERDICT_LABEL[picks["latest"]["verdict"]], picks["latest"]["score"],
+            _esc(picks["label"]), _esc(sol.get("value_prop")), _esc(sol.get("customer")), _esc(sol.get("form")), _esc(sol.get("why_now")),
+            feats, tiers, _esc(sol.get("first_experiment", {}).get("name", "")), _esc(sol.get("first_experiment", {}).get("pass", "")),
+        )
+    else:
+        top_html = '<p class="muted">No validated or promising opportunity yet — let the hunter run again or broaden the themes.</p>'
+
+    row_html = ""
+    for o in ops:
+        v = o["latest"]
+        name = inventor.NAME_SEEDS.get(o["theme_id"], o["label"])
+        row_html += '<tr><td><strong>%s</strong><br><span class="muted">%s</span></td><td><span class="verdict %s">%s</span></td><td class="num">%d</td><td class="num">%d</td><td class="num">%d</td></tr>' % (
+            _esc(name), _esc(o["label"]), v["verdict"], VERDICT_LABEL[v["verdict"]], v["score"], v["counts"]["pain"], v["counts"]["change"])
+
+    ops_html = ""
+    for o in ops:
+        v = o["latest"]
+        name = inventor.NAME_SEEDS.get(o["theme_id"], o["label"])
+        missing = "".join("<li>%s</li>" % _esc(m) for m in v.get("missing", []))
+        hist = " → ".join("%d(%s)" % (h["score"], h["verdict"][0]) for h in o.get("history", [])[-6:])
+        ops_html += (
+            '<div class="op"><div class="op-head"><h3>%s</h3>'
+            '<span class="verdict %s">%s %d/100</span>'
+            '<span class="muted">%s</span></div>'
+            '<p class="muted">%s · first seen %s · history: %s</p>%s%s%s'
+            '<p class="muted">Witnesses: %s · evidence: %s</p></div>'
+        ) % (
+            _esc(name), v["verdict"], VERDICT_LABEL[v["verdict"]], v["score"], _esc(o["label"]),
+            _esc(v["counts"]["sources"] and ", ".join(v["counts"]["sources"]) or "none"),
+            _esc((o.get("first_seen") or "")[:10]), _esc(hist),
+            _comp_bars(v["components"]),
+            ('<ul class="missing">%s</ul>' % missing) if missing else "",
+            _evidence_html(o.get("evidence")),
+            _esc(", ".join(sorted({(e.get("author") or "") for e in o["evidence"] if e.get("type") == "pain" and e.get("author")}))),
+            _esc(v["counts"]["evidence"]),
+        )
+
+    runs_html = ""
+    for r in (state.get("runs") or [])[-8:]:
+        runs_html += "<tr><td>%s</td><td class='num'>%d</td><td class='num'>%d</td><td class='num'>%d ok / %d err</td><td>%s</td></tr>" % (
+            _esc(r["id"]), r["stats"]["tasks"], r["stats"]["signals"], r["stats"]["ok"], len(r["stats"]["errors"]),
+            _esc(", ".join("%s:%d" % (k, v) for k, v in sorted(r.get("verdicts", {}).items()))))
+
+    run_meta = ("run <code>%s</code> · finished %s · %d fetches, %d errors%s" % (
+        _esc(run["id"]), _esc(run["finished_at"]), run["stats"]["tasks"], len(run["stats"]["errors"]),
+        (" — " + "; ".join(sorted({e["error"] for e in run["stats"]["errors"]})[:3])) if run["stats"]["errors"] else ""
+    )) if run else "no runs recorded yet"
+
+    return """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>discovery-cycle dashboard</title><style>%s</style></head>
+<body><header><h1>discovery-cycle</h1><p>Hunter → Validator → Inventor → Builder. Every score below counts phrases found in the cited public posts.</p></header>
+<main>
+<div class="tiles">%s</div>
+<p class="muted">%s</p>
+<section><h2>Top candidate this cycle</h2>%s</section>
+<section><h2>Ranking</h2><table><thead><tr><th>Opportunity</th><th>Verdict</th><th>Score</th><th>Pain</th><th>Change</th></tr></thead><tbody>%s</tbody></table>
+<p class="muted">Scores are evidence counts, not market truth. A validated score still needs paying customers before it means revenue.</p></section>
+<section><h2>Detail</h2>%s</section>
+<section><h2>Runs</h2><table><thead><tr><th>Run</th><th>Fetches</th><th>Signals</th><th>Fetches ok</th><th>Verdicts</th></tr></thead><tbody>%s</tbody></table></section>
+<footer>Generated by discovery-cycle. Files: <code>output/latest_report.md</code>, <code>build/&lt;theme&gt;/</code>. Nothing was sent to anyone.</footer>
+</main></body></html>""" % (CSS, tiles, run_meta, top_html, row_html, ops_html, runs_html)
+
+
+def render_report_md(state):
+    run = last_run(state)
+    ops = ranked_opportunities(state)
+    picks = pick_top(state)
+    lines = ["# discovery-cycle report", ""]
+    if run:
+        lines += [
+            "Run `%s` — finished %s. %d fetches (%d ok), %d signals (%d new), %d errors." % (
+                run["id"], run["finished_at"], run["stats"]["tasks"], run["stats"]["ok"],
+                run["stats"]["signals"], run["new_signals"], len(run["stats"]["errors"])),
+            "",
+            "Verdicts: " + ", ".join("%s=%d" % kv for kv in run.get("verdicts", {}).items()),
+            "",
+        ]
+    lines += ["## Ranking", "", "| # | Opportunity | Verdict | Score | Pain | Change | Evidence |", "| --- | --- | --- | --- | --- | --- | --- |"]
+    for i, o in enumerate(ops, 1):
+        v = o["latest"]
+        lines.append("| %d | %s (%s) | %s | %d/100 | %d | %d | %d |" % (i, inventor.NAME_SEEDS.get(o["theme_id"], o["label"]), o["label"], v["verdict"], v["score"], v["counts"]["pain"], v["counts"]["change"], v["counts"]["evidence"]))
+    lines += ["", "Score components are counts of phrases in cited evidence: recurrence 25, severity 20, willingness to pay 20, momentum 15, solvability 10, competition gap 10. Allowed phrases are listed in discovery/vocab.py.", ""]
+    for o in ops:
+        v = o["latest"]
+        lines += ["### %s — %s %d/100" % (inventor.NAME_SEEDS.get(o["theme_id"], o["label"]), v["verdict"], v["score"]), ""]
+        lines += ["- Components: " + ", ".join("%s %d/%d" % (k, v["components"][k], COMP_MAX[k]) for k in COMP_ORDER)]
+        lines += ["- Sources: " + (", ".join(v["counts"]["sources"]) or "none") + "; recent share: %s" % v["counts"]["recent_share"]]
+        if v.get("missing"):
+            lines += ["- Missing: " + "; ".join(v["missing"])]
+        lines += ["- Evidence:", ""]
+        for e in validator.top_evidence(o.get("evidence"), 5):
+            lines += ["  - [%s](%s) — %s" % (e.get("title") or "link", e.get("url") or "#", (e.get("text") or "")[:160].replace("\n", " "))]
+        lines += [""]
+    if picks:
+        sol_path = "build/%s/solution.json" % picks["theme_id"]
+        lines += ["## Top candidate", "", "**%s** — %s. Package: `build/%s/`. Spec: `%s`." % (inventor.NAME_SEEDS.get(picks["theme_id"], picks["label"]), picks["label"], picks["theme_id"], sol_path), ""]
+    else:
+        lines += ["## Top candidate", "", "None. No theme reached 'promising' or 'validated' yet.", ""]
+    if run and run["stats"]["errors"]:
+        lines += ["## Fetch errors", ""] + ["- %s / %s (%s): %s" % (e["theme"], e["kind"], e["query"], e["error"]) for e in run["stats"]["errors"]] + [""]
+    lines += ["## Limits", "", "- Evidence is public posts and headlines; no customer interviews, no revenue, no product test.", "- Reddit is blocked from this workspace (403) and is not scanned; reviews and paid industry reports are not scanned.", "- A 'validated' verdict means the evidence phrases are present, not that anyone has paid.", ""]
+    return "\n".join(lines)

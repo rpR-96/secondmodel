@@ -94,3 +94,16 @@ concurrency check on `/api/route` (12 distinct ids, `total` = 12).
 - No auth, no accounts, single-user local server.
 - The flagged rule covers one category (`credential_access`); other categories could
   be added to `engine.GENUINE_CATEGORIES`.
+
+## Continuous discovery cycle (`discovery-cycle/`)
+
+A second component next to SecondModel: a repeatable pipeline that scans public
+signals for 13 problem themes, scores the evidence, drafts a solution, and writes a
+launch package for the top pick. Run it with:
+
+```bash
+cd discovery-cycle && python3 -m discovery          # or: --themes expat_tax --days 90
+python3 -m unittest discover -s tests -v             # 18 offline tests
+```
+
+See `discovery-cycle/README.md` for the four stages, sources, outputs and limits.
