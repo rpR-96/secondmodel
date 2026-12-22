@@ -21,6 +21,15 @@ button.ghost { background:#fff; color:var(--accent); }
 .tile { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:#fbfcfd; }
 .tile b { display:block; font-size:1.4rem; }
 .tile span { color:var(--muted); font-size:.74rem; text-transform:uppercase; letter-spacing:.04em; }
+.tiles-summary { margin:6px 0 4px; }
+.tabbar { display:flex; flex-wrap:wrap; gap:2px; border-bottom:2px solid var(--line); margin:10px 0 0; }
+.tab { background:none; color:var(--muted); border:1px solid transparent; border-bottom:none; border-radius:8px 8px 0 0; font-weight:600; padding:8px 14px; margin-bottom:-2px; }
+.tab:hover { color:var(--ink); }
+.tab[aria-selected="true"] { color:var(--accent); background:var(--card); border-color:var(--line); border-bottom:2px solid var(--card); }
+.tab:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.panel[hidden] { display:none; }
+.panel { margin-top:10px; }
+.stages { max-width:420px; margin:8px 0 10px; }
 .next { margin:0; padding-left:22px; }
 .next li { margin:5px 0; font-size:.9rem; }
 .chip { display:inline-block; font-size:.7rem; font-weight:700; padding:1px 7px; border-radius:999px; border:1px solid var(--line); margin-right:6px; text-transform:uppercase; letter-spacing:.03em; }

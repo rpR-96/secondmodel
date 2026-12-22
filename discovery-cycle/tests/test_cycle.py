@@ -231,6 +231,14 @@ class DashboardTests(unittest.TestCase):
         md = dashboard.render_report_md(st)
         self.assertIn("## Ranking", md)
         self.assertIn("RowHand", md)
+        for label in ('<span>themes</span>', '<span>validated</span>', '<span>promising</span>',
+                      '<span>rejected</span>', '<span>signals</span>', '<span>new this run</span>'):
+            self.assertIn(label, html)
+        for tab in ("Top candidate", "Customer pipeline", "Ranking", "Detail", "Runs"):
+            self.assertIn('<label for="tab-', html)
+            self.assertIn(">%s</label>" % tab, html)
+        self.assertIn('role="tablist"', html)
+        self.assertIn('id="tab-top" checked', html)
 
     def test_empty_state_dashboard_still_renders(self):
         html = dashboard.render_dashboard(store.new_state())

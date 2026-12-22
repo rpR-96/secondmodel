@@ -239,6 +239,18 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((op["verdict"], op["prospects"]), ("validated", 3))
         self.assertEqual(op["built"], "build/manual-data/")
         self.assertEqual(st["themes"][0].keys(), {"id", "label"})
+        self.assertEqual([t["label"] for t in st["tiles"]],
+                         ["themes", "validated", "promising", "rejected", "signals", "new this run"])
+        self.assertEqual([t["label"] for t in st["crm_tiles"]],
+                         ["prospects", "hot untouched", "contacted", "replied+", "pilot", "paid"])
+        self.assertEqual(sum(s["count"] for s in st["status_counts"]), 3)
+        self.assertIn("contacted", [s["id"] for s in st["status_counts"]])
+        page = self.req("GET", "/")[2].decode("utf-8")
+        for tab in ("run", "pipeline", "next", "opps", "prospects"):
+            self.assertIn('id="tab-%s"' % tab, page)
+            self.assertIn('id="panel-%s"' % tab, page)
+        self.assertEqual(page.count('role="tab"'), 5)
+        self.assertEqual(page.count('role="tabpanel"'), 5)
         self.assertEqual(self.req("GET", "/nope")[0], 404)
         self.assertEqual(self.req("GET", "/api/run")[0], 404)
 

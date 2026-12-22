@@ -75,12 +75,20 @@ def state_payload(state):
     return {
         "generated_at": store.now_iso(),
         "tiles": [
+            {"label": "themes", "value": len(ops)},
+            {"label": "validated", "value": sum(1 for o in ops if o["verdict"] == "validated")},
+            {"label": "promising", "value": sum(1 for o in ops if o["verdict"] == "promising")},
+            {"label": "rejected", "value": sum(1 for o in ops if o["verdict"] == "rejected")},
+            {"label": "signals", "value": (dashboard.last_run(state) or {}).get("stats", {}).get("signals", 0)},
+            {"label": "new this run", "value": (dashboard.last_run(state) or {}).get("new_signals", 0)},
+        ],
+        "crm_tiles": [
             {"label": "prospects", "value": c["total"]}, {"label": "hot untouched", "value": c["hot"]},
             {"label": "contacted", "value": c["contacted"]}, {"label": "replied+", "value": c["replied"]},
             {"label": "pilot", "value": c["pilot"]}, {"label": "paid", "value": c["paid"]},
-            {"label": "validated", "value": sum(1 for o in ops if o["verdict"] == "validated")},
-            {"label": "promising", "value": sum(1 for o in ops if o["verdict"] == "promising")},
         ],
+        "status_counts": [{"id": s, "label": label, "count": c["by_status"].get(s, 0)}
+                          for s, label in prospects.STATUSES],
         "run_meta": _run_text(dashboard.last_run(state)),
         "next_actions": prospects.next_actions(state, 12),
         "opportunities": ops,

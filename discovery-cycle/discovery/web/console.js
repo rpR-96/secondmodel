@@ -51,17 +51,59 @@
     renderProspects();
   }
 
-  function renderTiles() {
-    const box = $("tiles");
+  function tileRow(boxId, tiles) {
+    const box = $(boxId);
     box.textContent = "";
-    for (const t of S.tiles) {
+    for (const t of tiles) {
       const d = el("div", "tile");
       d.appendChild(el("b", null, t.value));
       d.appendChild(el("span", null, t.label));
       box.appendChild(d);
     }
+  }
+
+  function renderTiles() {
+    tileRow("tiles", S.tiles);
+    tileRow("crm-tiles", S.crm_tiles);
+    const tb = $("stage-rows");
+    tb.textContent = "";
+    for (const s of S.status_counts) {
+      const tr = el("tr");
+      tr.appendChild(el("td", null, s.label));
+      tr.appendChild(el("td", "num", s.count));
+      tb.appendChild(tr);
+    }
     $("run-meta").textContent = S.run_meta;
   }
+
+  const TABS = ["run", "pipeline", "next", "opps", "prospects"];
+  function showTab(name, focus) {
+    if (TABS.indexOf(name) < 0) name = "run";
+    for (const t of TABS) {
+      const btn = $("tab-" + t);
+      const on = t === name;
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+      btn.tabIndex = on ? 0 : -1;
+      $("panel-" + t).hidden = !on;
+      if (on && focus) btn.focus();
+    }
+    if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+  }
+
+  for (const btn of document.querySelectorAll(".tabbar .tab")) {
+    btn.addEventListener("click", () => showTab(btn.dataset.tab, true));
+    btn.addEventListener("keydown", (e) => {
+      const i = TABS.indexOf(btn.dataset.tab);
+      let j = -1;
+      if (e.key === "ArrowRight") j = (i + 1) % TABS.length;
+      else if (e.key === "ArrowLeft") j = (i - 1 + TABS.length) % TABS.length;
+      else if (e.key === "Home") j = 0;
+      else if (e.key === "End") j = TABS.length - 1;
+      if (j >= 0) { e.preventDefault(); showTab(TABS[j], true); }
+    });
+  }
+  window.addEventListener("hashchange", () => showTab(location.hash.slice(1), false));
+  showTab(location.hash.slice(1) || "run", false);
 
   function renderNext() {
     const ol = $("next");

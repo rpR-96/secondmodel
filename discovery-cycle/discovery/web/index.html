@@ -14,7 +14,17 @@
 <main>
   <div id="msg" class="msg" role="status" aria-live="polite"></div>
 
-  <section class="run">
+  <div id="tiles" class="tiles tiles-summary" aria-label="Themes, verdicts and signals"></div>
+
+  <nav class="tabbar" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" class="tab" id="tab-run" data-tab="run" aria-selected="true" aria-controls="panel-run">Run the cycle</button>
+    <button type="button" role="tab" class="tab" id="tab-pipeline" data-tab="pipeline" aria-selected="false" aria-controls="panel-pipeline" tabindex="-1">Pipeline</button>
+    <button type="button" role="tab" class="tab" id="tab-next" data-tab="next" aria-selected="false" aria-controls="panel-next" tabindex="-1">Next actions</button>
+    <button type="button" role="tab" class="tab" id="tab-opps" data-tab="opps" aria-selected="false" aria-controls="panel-opps" tabindex="-1">Opportunities</button>
+    <button type="button" role="tab" class="tab" id="tab-prospects" data-tab="prospects" aria-selected="false" aria-controls="panel-prospects" tabindex="-1">Prospects</button>
+  </nav>
+
+  <section class="panel" id="panel-run" role="tabpanel" aria-labelledby="tab-run">
     <h2>Run the cycle</h2>
     <div class="runrow">
       <label>Theme
@@ -27,26 +37,31 @@
       <button id="run-btn" type="button">Run cycle</button>
     </div>
     <p id="run-note" class="muted">Fetches live public sources (Hacker News, Google News RSS). A full run takes up to ~30 seconds.</p>
-  </section>
-
-  <section>
-    <h2>Pipeline</h2>
-    <div id="tiles" class="tiles"></div>
     <p id="run-meta" class="muted"></p>
   </section>
 
-  <section>
+  <section class="panel" id="panel-pipeline" role="tabpanel" aria-labelledby="tab-pipeline" hidden>
+    <h2>Customer pipeline</h2>
+    <div id="crm-tiles" class="tiles"></div>
+    <table class="stages">
+      <thead><tr><th>Stage</th><th>Prospects</th></tr></thead>
+      <tbody id="stage-rows"></tbody>
+    </table>
+    <p class="muted">Statuses are what you reported after you actually contacted or heard from someone. Only a logged reply or payment counts as a customer.</p>
+  </section>
+
+  <section class="panel" id="panel-next" role="tabpanel" aria-labelledby="tab-next" hidden>
     <h2>Next actions</h2>
     <ol id="next" class="next"></ol>
   </section>
 
-  <section>
+  <section class="panel" id="panel-opps" role="tabpanel" aria-labelledby="tab-opps" hidden>
     <h2>Opportunities</h2>
     <p class="muted">Scores count phrases in cited public posts. A validated score still needs a paying customer.</p>
     <div id="ops" class="ops"></div>
   </section>
 
-  <section>
+  <section class="panel" id="panel-prospects" role="tabpanel" aria-labelledby="tab-prospects" hidden>
     <h2>Prospects</h2>
     <div class="filters">
       <label>Theme <select id="p-theme"><option value="all">All themes</option></select></label>

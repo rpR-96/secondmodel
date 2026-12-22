@@ -100,11 +100,14 @@ Prospects can be named by full id (`p:expat_tax:1a2b3c4d`), the short handle
 (`1a2b3c4d`) or the number shown by `prospects` (`#1`).
 
 **Web console** - `python3 -m discovery serve [--host 127.0.0.1] [--port 8020]` -
-opens a single-page console on the same state: run a cycle for chosen themes,
-prospect counts (hot untouched, contacted, replied, pilot, paid), prospect cards
-with quote, intent reasons, the drafted message and one-click status marking
-(with a note), filters by theme and status, the ranked opportunities and a link to
-the built package. It binds to loopback only, has **no login** (it is a personal
+opens a single-page console on the same state. A fixed summary strip stays on top
+(`themes`, `validated`, `promising`, `rejected`, `signals`, `new this run`), and
+five horizontal tabs switch between the agent's sections: **Run the cycle**,
+**Pipeline** (prospect counts and counts per CRM stage), **Next actions**,
+**Opportunities** (ranked table, with build links) and **Prospects** (cards with
+quote, intent reasons, the drafted message, one-click status marking with a note,
+and filters by theme and status). The open tab is kept in the URL hash (`#prospects`),
+and the tab bar works with the arrow, Home and End keys. It binds to loopback only, has **no login** (it is a personal
 local tool), rejects requests whose `Host`/`Origin` is not loopback, caps request
 bodies at 64 KiB, requires `application/json` on POST, and sends CSP, `nosniff`
 and `no-store` headers. Only one cycle runs at a time (a second request gets 409).
@@ -122,8 +125,10 @@ history with timestamp and note, and is reflected in the dashboard and report.
   and the prospect table with statuses and history (capped at 400, never dropping
   someone you already contacted). Written atomically. Delete it to start fresh; a
   corrupt file stops the run instead of being silently overwritten.
-- `output/dashboard.html` — self-contained page: run summary, CRM tiles, ranked
-  opportunities, per-opportunity evidence, customer pipeline table, top candidate.
+- `output/dashboard.html` — self-contained page (no JavaScript): summary tiles
+  (`themes`, `validated`, `promising`, `rejected`, `signals`, `new this run`, then
+  CRM counts) and horizontal CSS-only tabs for **Top candidate**, **Customer
+  pipeline**, **Ranking**, **Detail** and **Runs**.
 - `output/latest_report.md` — the same as a Markdown report, including the
   prospect line and pipeline table.
 
